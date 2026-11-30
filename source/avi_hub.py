@@ -309,6 +309,11 @@ class App:
   if not self.require_editor():return
   if messagebox.askyesno('Remove pin','Remove this immediate-attention note?'):
    self.notes.pop(index);self.layout_dirty=True;self.save_layout(quiet=True);self.show('Dashboard')
+ def machine_display_status(self,mid):
+  m=self.machine_by_id(mid)
+  manual=str(m.get('status','') if m else '').strip()
+  if manual in ('Attention','Maintenance'):return manual
+  return self.read_heartbeat(mid)['state']
  def read_heartbeat(self,mid):
   if not mid or Path(mid).name!=mid:return {'state':'Unknown','reason':'Invalid machine ID'}
   path=self.path.parent/'Heartbeats'/(mid+'.json')
@@ -337,7 +342,9 @@ class App:
   state=self.read_heartbeat(mid)
   self.label(win,str(m.get('name',mid))+' / '+mid,19,AMBER,True).pack(anchor='w',padx=22,pady=(22,8))
   self.label(win,'SmartVision: '+state['state']+'   •   '+state['reason'],12,TEXT,True).pack(anchor='w',padx=22,pady=(0,9))
-  self.label(win,'Manual floor status: '+str(m.get('status','Idle')),10,MUTED).pack(anchor='w',padx=22,pady=(0,14))
+  manual=str(m.get('status','')).strip()
+  override=manual if manual in ('Attention','Maintenance') else 'None'
+  self.label(win,'Production Plan status: '+self.machine_display_status(mid)+'   •   Manual override: '+override,10,MUTED).pack(anchor='w',padx=22,pady=(0,14))
   self.label(win,'MACHINE KNOWLEDGE',12,AMBER,True).pack(anchor='w',padx=22,pady=(5,8))
   items=[r for r in self.rows if str(r.get('machine','')).strip().casefold() in (mid.casefold(),str(m.get('name','')).strip().casefold())]
   listing=tk.Listbox(win,bg=PANEL,fg=TEXT,selectbackground='#343E49',relief='flat',font=('Segoe UI',11))
@@ -357,9 +364,9 @@ class App:
   win.destroy();self.machine_detail(mid)
  def registry(self):
   self.heading('Production floor planner','SmartVision heartbeat monitoring • click a machine to view its knowledge')
-  states=[self.read_heartbeat(m['id'])['state'] for m in self.machines]
+  states=[self.machine_display_status(m['id']) for m in self.machines]
   counts=tk.Frame(self.main,bg=BG);counts.pack(fill='x',padx=30,pady=(0,8))
-  for label,count in [('RUNNING',states.count('Running')),('STOPPED',states.count('Stopped')),('UNKNOWN',states.count('Unknown'))]:
+  for label,count in [('RUNNING',states.count('Running')),('STOPPED',states.count('Stopped')),('UNKNOWN',states.count('Unknown')),('ATTENTION',states.count('Attention')),('MAINTENANCE',states.count('Maintenance'))]:
    self.label(counts,label+': '+str(count),11,AMBER if label=='UNKNOWN' else TEXT,True).pack(side='left',padx=(0,20))
   controls=tk.Frame(self.main,bg=BG);controls.pack(fill='x',padx=30,pady=(0,9))
   self.btn(controls,'✓ Finish Editing' if self.edit_floor else '✥ Edit Layout',self.toggle_floor).pack(side='left',padx=(0,7))
@@ -371,7 +378,7 @@ class App:
   self.btn(controls,'Zoom +',lambda:self.zoom_floor(1.2)).pack(side='left',padx=2)
   self.btn(controls,'Zoom -',lambda:self.zoom_floor(1/1.2)).pack(side='left',padx=2)
   self.btn(controls,'Save Floor Plan',self.save_layout).pack(side='right')
-  self.label(self.main,'● Green = SmartVision running     ● Red = stopped     ● Grey = no fresh heartbeat     |     Manual status is separate',9,MUTED).pack(anchor='w',padx=30,pady=(0,7))
+  self.label(self.main,'● Green = running     ● Red = stopped     ● Grey = unknown     ● Orange = attention     ● Amber = maintenance (manual override)',9,MUTED).pack(anchor='w',padx=30,pady=(0,7))
   self.floor=tk.Canvas(self.main,bg='#101317',highlightthickness=1,highlightbackground=EDGE,height=420,cursor='crosshair' if self.edit_floor else 'arrow')
   self.floor.pack(fill='both',expand=True,padx=30,pady=(0,12))
   self.floor.bind('<Configure>',lambda e:self.draw_floor())
@@ -382,7 +389,7 @@ class App:
   detail=tk.Frame(self.main,bg=BG);detail.pack(fill='x',padx=30,pady=(0,14))
   m=self.machine_by_id(self.machine)
   if m:
-   self.label(detail,f"SELECTED: {m['name']}  /  {m['id']}  /  {m.get('status','Idle')}",12,AMBER,True).pack(side='left')
+   self.label(detail,f"SELECTED: {m['name']}  /  {m['id']}  /  {self.machine_display_status(m['id'])}",12,AMBER,True).pack(side='left')
    self.btn(detail,'Edit Machine',lambda:self.edit_machine(m['id'])).pack(side='right')
    self.btn(detail,'Add Knowledge',lambda:self.edit_record(machine=m['id'])).pack(side='right',padx=7)
  def machine_by_id(self,mid):
@@ -416,7 +423,7 @@ class App:
    except (ValueError,TypeError,KeyError):continue
   for m in self.machines:
    x=max(35,min(w-35,float(m.get('x',.5))*w*self.floor_zoom));y=max(45,min(h-28,float(m.get('y',.5))*h*self.floor_zoom))
-   mid=m['id'];heartbeat=self.read_heartbeat(mid);live=heartbeat['state'];color={'Running':'#39c99a','Stopped':'#ff6577','Unknown':'#8193a8'}[live];selected=mid==self.machine
+   mid=m['id'];heartbeat=self.read_heartbeat(mid);live=self.machine_display_status(mid);color={'Running':'#39c99a','Stopped':'#ff6577','Unknown':'#8193a8','Attention':'#ff875c','Maintenance':'#f6b75e'}[live];selected=mid==self.machine
    c.create_rectangle(x-45,y-23,x+45,y+26,fill=('#455466' if self.floor_mode=='Visual' else '#303944') if selected else ('#2C353F' if self.floor_mode=='Visual' else '#1C2229'),outline=AMBER if selected else color,width=2 if selected else 1,tags=('machine',mid))
    if self.floor_mode=='Visual':c.create_rectangle(x-34,y-17,x+34,y-3,fill='#9AA6B3',outline='#DCE4EB',tags=('machine',mid))
    c.create_text(x,y-7,text=str(m.get('symbol','▣')),fill=color,font=('Segoe UI Symbol',17,'bold'),tags=('machine',mid))
@@ -461,15 +468,16 @@ class App:
   self.label(win,'MACHINE ID  /  '+mid,12,AMBER,True).pack(anchor='w',padx=22,pady=(20,13))
   self.label(win,'DISPLAY NAME',10,MUTED).pack(anchor='w',padx=22)
   name=tk.Entry(win,bg=PANEL,fg=TEXT,insertbackground=TEXT,relief='flat',font=('Segoe UI',12));name.pack(fill='x',padx=22,pady=(4,12),ipady=7);name.insert(0,m.get('name',mid))
-  self.label(win,'MANUAL STATUS',10,MUTED).pack(anchor='w',padx=22)
-  status=tk.StringVar(value=m.get('status','Idle'));ttk.Combobox(win,textvariable=status,values=STATUSES,state='readonly').pack(fill='x',padx=22,pady=(4,12))
+  self.label(win,'MANUAL OVERRIDE  /  ATTENTION OR MAINTENANCE ONLY',10,MUTED).pack(anchor='w',padx=22)
+  stored=str(m.get('status','')).strip()
+  status=tk.StringVar(value=stored if stored in ('Attention','Maintenance') else 'None');ttk.Combobox(win,textvariable=status,values=['None','Attention','Maintenance'],state='readonly').pack(fill='x',padx=22,pady=(4,12))
   self.label(win,'FLOOR SYMBOL  /  PICK OR TYPE YOUR OWN',10,MUTED).pack(anchor='w',padx=22)
   symbol=tk.StringVar(value=m.get('symbol','▣'));ttk.Combobox(win,textvariable=symbol,values=SYMBOLS).pack(fill='x',padx=22,pady=(4,12))
   self.label(win,'The stable machine ID stays unchanged to preserve knowledge links.',9,MUTED).pack(anchor='w',padx=22,pady=6)
   actions=tk.Frame(win,bg=BG);actions.pack(fill='x',padx=22,pady=15)
   def commit():
    if not name.get().strip() or not symbol.get().strip():messagebox.showwarning('Required','Name and symbol are required.',parent=win);return
-   m.update(name=name.get().strip(),status=status.get(),symbol=symbol.get().strip()[:4]);self.layout_dirty=True
+   m.update(name=name.get().strip(),status='' if status.get()=='None' else status.get(),symbol=symbol.get().strip()[:4]);self.layout_dirty=True
    win.destroy();self.save_layout(quiet=True);self.show('Machine Registry')
   self.btn(actions,'Save Changes',commit).pack(side='left')
   def remove():
