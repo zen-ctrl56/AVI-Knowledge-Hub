@@ -26,14 +26,20 @@ class App:
   self.rows=[];self.path=DEFAULT;self.dirty=False;self.layout_dirty=False;self.machine='AVI-01';self.view='Dashboard'
   self.heartbeat_cache={};self.refresh_job=None;self.machines=[];self.notes=[];self.shapes=[];self.floor_mode='Schematic';self.floor_zoom=1.0;self.layout_path=None;self.drag=None;self.edit_floor=False;self.load_layout()
   self.style=ttk.Style();self.style.theme_use('clam')
-  self.style.configure('Treeview',background=PANEL,foreground=TEXT,fieldbackground=PANEL,rowheight=40,borderwidth=0,font=('Segoe UI',10))
-  self.style.configure('Treeview.Heading',background='#1F242A',foreground=AMBER,font=('Segoe UI',10,'bold'),padding=10)
-  self.style.map('Treeview',background=[('selected','#30363D')],foreground=[('selected','#ffffff')])
-  self.style.configure('TCombobox',padding=7)
-  self.sidebar=tk.Frame(root,bg=SIDEBAR,width=258);self.sidebar.pack(side='left',fill='y');self.sidebar.pack_propagate(False)
-  tk.Frame(self.sidebar,bg=AMBER,height=2).pack(fill='x',padx=22)
-  tk.Label(self.sidebar,text='◈  ZENTREK',bg=SIDEBAR,fg=TEXT,font=('Segoe UI Semibold',25,'bold')).pack(anchor='w',padx=22,pady=(29,1))
-  tk.Label(self.sidebar,text='AVI  /  KNOWLEDGE HUB  •  V4.2.4',bg=SIDEBAR,fg=AMBER,font=('Segoe UI',9,'bold')).pack(anchor='w',padx=24,pady=(0,38))
+  self.style.configure('Treeview',background='#15181C',foreground=TEXT,fieldbackground='#15181C',rowheight=44,borderwidth=0,font=('Segoe UI',10))
+  self.style.configure('Treeview.Heading',background='#20242A',foreground=AMBER,font=('Segoe UI',9,'bold'),padding=12,relief='flat')
+  self.style.map('Treeview',background=[('selected','#33251B')],foreground=[('selected','#FFFFFF')])
+  self.style.configure('TCombobox',fieldbackground='#1A1E23',background='#242930',foreground=TEXT,arrowcolor=AMBER,bordercolor=EDGE,lightcolor=EDGE,darkcolor=EDGE,padding=9)
+  self.style.map('TCombobox',fieldbackground=[('readonly','#1A1E23')],foreground=[('readonly',TEXT)])
+  self.workspace=tk.Frame(root,bg=BG);self.workspace.pack(side='left',fill='both',expand=True)
+  self.topbar=tk.Frame(self.workspace,bg='#111418',height=68,highlightbackground=EDGE,highlightthickness=1);self.topbar.pack(fill='x');self.topbar.pack_propagate(False)
+  tk.Label(self.topbar,text='ZENTREK  /  AVI OPERATIONS',bg='#111418',fg='#E9EDF1',font=('Segoe UI',10,'bold')).pack(side='left',padx=28)
+  tk.Label(self.topbar,text='●  SYSTEM WORKSPACE',bg='#111418',fg=AMBER,font=('Segoe UI',9,'bold')).pack(side='left',padx=20)
+  tk.Label(self.topbar,text='LOCAL DESKTOP  •  SECURE EDITOR',bg='#111418',fg=MUTED,font=('Segoe UI',9)).pack(side='right',padx=28)
+  self.sidebar=tk.Frame(root,bg=SIDEBAR,width=250,highlightbackground=EDGE,highlightthickness=1);self.sidebar.pack(side='left',fill='y',before=self.workspace);self.sidebar.pack_propagate(False)
+  tk.Frame(self.sidebar,bg=AMBER,height=3).pack(fill='x',padx=20,pady=(20,0))
+  tk.Label(self.sidebar,text='◈  ZENTREK',bg=SIDEBAR,fg=TEXT,font=('Segoe UI Semibold',24,'bold')).pack(anchor='w',padx=22,pady=(25,2))
+  tk.Label(self.sidebar,text='AVI  /  KNOWLEDGE HUB  •  V4.2.4',bg=SIDEBAR,fg=AMBER,font=('Segoe UI',8,'bold')).pack(anchor='w',padx=24,pady=(0,34))
   tk.Label(self.sidebar,text='WORKSPACE',bg=SIDEBAR,fg='#87919D',font=('Segoe UI',9,'bold')).pack(anchor='w',padx=24,pady=(0,10))
   self.nav_buttons={}
   for name,caption in [('Dashboard','▦  Dashboard'),('Machine Registry','▤  Machine Registry'),('Troubleshooting Wizard','◇  Troubleshooting'),('Knowledge Base','▣  Knowledge Base'),('Shift Calendar','◷  Shift Calendar')]:
@@ -46,7 +52,7 @@ class App:
   self.auth_button=self.btn(self.sidebar,'🔒  Unlock Editor',self.toggle_editor);self.auth_button.pack(fill='x',padx=13,pady=5)
   self.btn(self.sidebar,'⚿  Change Editor Password',self.change_editor_password).pack(fill='x',padx=13,pady=5)
   self.status=tk.Label(self.sidebar,text='',bg=SIDEBAR,fg=MUTED,wraplength=206,justify='left',font=('Segoe UI',9));self.status.pack(side='bottom',fill='x',padx=19,pady=24)
-  self.main=tk.Frame(root,bg=BG);self.main.pack(side='left',fill='both',expand=True)
+  self.main=tk.Frame(self.workspace,bg=BG);self.main.pack(side='left',fill='both',expand=True)
   self.root.protocol('WM_DELETE_WINDOW',self.close)
   self.reconnect()
  def hash_secret(self,value):
@@ -117,9 +123,9 @@ class App:
   self.btn(win,'Authorize & Change Password',commit).pack(anchor='e',padx=20,pady=16)
  def btn(self,parent,label,command,kind='normal'):
   nav=kind=='nav'
-  base=SIDEBAR if nav else '#22262B'
-  hover='#1B2026' if nav else '#30353B'
-  button=tk.Button(parent,text=label,command=command,bg=base,fg=MUTED if nav else TEXT,activebackground=hover,activeforeground=TEXT,relief='flat',anchor='w' if nav else 'center',cursor='hand2',padx=18,pady=13 if nav else 10,font=('Segoe UI',10,'bold' if not nav else 'normal'),bd=0,highlightthickness=0)
+  base=SIDEBAR if nav else '#20242A'
+  hover='#2B211A' if nav else '#343A42'
+  button=tk.Button(parent,text=label,command=command,bg=base,fg=MUTED if nav else TEXT,activebackground=hover,activeforeground=TEXT,relief='flat',anchor='w' if nav else 'center',cursor='hand2',padx=18,pady=14 if nav else 11,font=('Segoe UI',10,'bold' if not nav else 'normal'),bd=0,highlightthickness=0)
   def enter(event):
    if not nav or self.view!=next((name for name,b in self.nav_buttons.items() if b==button),None):button.configure(bg=hover,fg=TEXT)
   def leave(event):
@@ -134,13 +140,12 @@ class App:
  def clear(self):
   for child in self.main.winfo_children():child.destroy()
  def heading(self,title,subtitle=''):
-  header=tk.Frame(self.main,bg=BG);header.pack(fill='x',padx=34,pady=(30,19))
-  tk.Frame(header,bg=AMBER,width=3,height=60).pack(side='left',padx=(0,16),fill='y')
+  header=tk.Frame(self.main,bg=BG);header.pack(fill='x',padx=34,pady=(26,18))
   title_area=tk.Frame(header,bg=BG);title_area.pack(side='left',fill='x',expand=True)
-  self.label(title_area,'ZENTREK   /   OPERATIONS WORKSPACE',9,AMBER,True).pack(anchor='w',pady=(0,5))
-  self.label(title_area,title,27,TEXT,True).pack(anchor='w')
+  self.label(title_area,'WORKSPACE  /  ZENTREK OPERATIONS',9,AMBER,True).pack(anchor='w',pady=(0,7))
+  self.label(title_area,title,25,TEXT,True).pack(anchor='w')
   self.label(title_area,subtitle,10,MUTED).pack(anchor='w',pady=(6,0))
-  tk.Frame(self.main,bg=EDGE,height=1).pack(fill='x',padx=34,pady=(0,19))
+  tk.Frame(self.main,bg=EDGE,height=1).pack(fill='x',padx=34,pady=(0,17))
  def show(self,view):
   if self.refresh_job is not None:
    self.root.after_cancel(self.refresh_job);self.refresh_job=None
@@ -268,28 +273,63 @@ class App:
      widget.bind('<Button-1>',lambda event,fn=select_day:fn())
   self.label(self.main,'2026 source: supplied Flex shift calendar cards. Sundays = RD for all; OFF = scheduled off-group. Public holidays are not included.',9,MUTED).pack(anchor='w',padx=30,pady=(0,12))
  def dashboard(self):
-  self.heading('Production overview','Manual machine status, immediate-attention pinboard and knowledge overview')
-  bar=tk.Frame(self.main,bg=BG);bar.pack(fill='x',padx=25,pady=(0,14))
-  attention=sum(m.get('status') in ('Down','Attention') for m in self.machines)
-  for title,val,sub in [('MACHINES',str(len(self.machines)),'Editable floor registry'),('NEED ATTENTION',str(attention),'Down or attention'),('ARTICLES',str(len(self.rows)),'Knowledge records'),('DATABASE','READY' if self.path.exists() else 'MISSING','Shared CSV')]:
-   tile=tk.Frame(bar,bg=PANEL,padx=21,pady=20);tile.pack(side='left',fill='both',expand=True,padx=5)
-   tk.Frame(tile,bg=AMBER if title=='MACHINES' else EDGE,height=2).pack(fill='x',pady=(0,14))
+  self.heading('Operations dashboard','Live production overview  /  Immediate attention  /  Knowledge workspace')
+  live=[self.machine_display_status(m.get('id','')) for m in self.machines]
+  attention=live.count('Attention')+live.count('Maintenance')+live.count('Stopped')
+  metrics=tk.Frame(self.main,bg=BG);metrics.pack(fill='x',padx=30,pady=(0,17))
+  for title,val,sub,accent in [
+   ('AVI MACHINES',str(len(self.machines)),'Registered production assets',AMBER),
+   ('NEED ATTENTION',str(attention),'Stopped / attention / maintenance','#FF8152'),
+   ('KNOWLEDGE ARTICLES',str(len(self.rows)),'Indexed troubleshooting records','#B5BDC7'),
+   ('DATABASE','CONNECTED' if self.path.exists() else 'MISSING','Shared CSV workspace','#69CDA2' if self.path.exists() else '#FF8152')]:
+   tile=tk.Frame(metrics,bg='#171A1F',highlightbackground='#2A3037',highlightthickness=1,padx=18,pady=16)
+   tile.pack(side='left',fill='both',expand=True,padx=(0,9))
+   tk.Frame(tile,bg=accent,height=3).pack(fill='x',pady=(0,13))
    self.label(tile,title,9,MUTED,True).pack(anchor='w')
-   self.label(tile,val,25,TEXT if title!='NEED ATTENTION' or attention==0 else '#ff6577',True).pack(anchor='w',pady=5)
+   self.label(tile,val,22,TEXT,True).pack(anchor='w',pady=(5,3))
    self.label(tile,sub,9,MUTED).pack(anchor='w')
-  top=tk.Frame(self.main,bg=BG);top.pack(fill='x',padx=30,pady=(9,8))
-  self.label(top,'📌  IMMEDIATE ATTENTION  /  PINBOARD',13,AMBER,True).pack(side='left')
-  self.btn(top,'+ Pin Note',self.add_note).pack(side='right')
-  board=tk.Frame(self.main,bg=BG);board.pack(fill='both',expand=True,padx=26)
-  if not self.notes:self.label(board,'No pinned notes. Add a priority reminder for the production team.',11,MUTED).pack(anchor='w',padx=8,pady=15)
+  body=tk.Frame(self.main,bg=BG);body.pack(fill='both',expand=True,padx=30,pady=(0,18))
+  left=tk.Frame(body,bg=BG);left.pack(side='left',fill='both',expand=True,padx=(0,10))
+  right=tk.Frame(body,bg=BG,width=310);right.pack(side='right',fill='y');right.pack_propagate(False)
+  board=tk.Frame(left,bg='#171A1F',highlightbackground='#2A3037',highlightthickness=1)
+  board.pack(fill='both',expand=True)
+  board_head=tk.Frame(board,bg='#171A1F');board_head.pack(fill='x',padx=19,pady=(17,12))
+  self.label(board_head,'IMMEDIATE ATTENTION',12,TEXT,True).pack(side='left')
+  self.btn(board_head,'+ Pin Note',self.add_note).pack(side='right')
+  self.label(board,'Priority notes for the production team',9,MUTED).pack(anchor='w',padx=19,pady=(0,9))
+  note_area=tk.Frame(board,bg='#171A1F');note_area.pack(fill='both',expand=True,padx=13,pady=(0,13))
+  if not self.notes:
+   empty=tk.Frame(note_area,bg='#1D2228',highlightbackground=EDGE,highlightthickness=1,padx=18,pady=24)
+   empty.pack(fill='x',pady=5)
+   self.label(empty,'No active notes',12,TEXT,True).pack(anchor='w')
+   self.label(empty,'Pin a production reminder or action item here.',10,MUTED).pack(anchor='w',pady=(5,0))
   for i,note in enumerate(self.notes):
-   card=tk.Frame(board,bg=PANEL,padx=19,pady=15);card.pack(fill='x',padx=4,pady=4)
-   header=tk.Frame(card,bg=PANEL);header.pack(fill='x')
-   self.label(header,'●  '+note.get('title','Attention'),11,AMBER,True).pack(side='left')
-   tk.Button(header,text='✕',command=lambda j=i:self.delete_note(j),bg=PANEL,fg='#ff8996',relief='flat',cursor='hand2').pack(side='right')
-   self.btn(header,'Edit',lambda j=i:self.add_note(j)).pack(side='right',padx=7)
-   self.label(card,note.get('body',''),10,TEXT).pack(anchor='w',pady=(4,0))
-  self.label(self.main,'Statuses and notes are manually maintained, not live telemetry.',9,MUTED).pack(anchor='w',padx=30,pady=(8,12))
+   card=tk.Frame(note_area,bg='#20242A',highlightbackground='#303740',highlightthickness=1,padx=15,pady=13)
+   card.pack(fill='x',pady=5)
+   head=tk.Frame(card,bg='#20242A');head.pack(fill='x')
+   self.label(head,'●  '+note.get('title','Attention'),11,AMBER,True).pack(side='left')
+   tk.Button(head,text='×',command=lambda j=i:self.delete_note(j),bg='#20242A',fg='#FF8152',activebackground='#30231D',relief='flat',cursor='hand2').pack(side='right')
+   self.btn(head,'Edit',lambda j=i:self.add_note(j)).pack(side='right',padx=6)
+   self.label(card,note.get('body',''),10,TEXT).pack(anchor='w',pady=(7,0))
+  pulse=tk.Frame(right,bg='#171A1F',highlightbackground='#2A3037',highlightthickness=1,padx=17,pady=16)
+  pulse.pack(fill='x',pady=(0,12))
+  self.label(pulse,'MACHINE PULSE',11,TEXT,True).pack(anchor='w')
+  self.label(pulse,'Heartbeat-derived production status',9,MUTED).pack(anchor='w',pady=(4,12))
+  for label,key,color in [('RUNNING','Running','#55C99A'),('STOPPED','Stopped','#FF6F70'),('UNKNOWN','Unknown','#929EAA'),('ATTENTION','Attention','#FF8152'),('MAINTENANCE','Maintenance','#F0B45C')]:
+   row=tk.Frame(pulse,bg='#171A1F');row.pack(fill='x',pady=4)
+   self.label(row,'●',10,color,True).pack(side='left')
+   self.label(row,label,9,MUTED,True).pack(side='left',padx=7)
+   self.label(row,str(live.count(key)),11,TEXT,True).pack(side='right')
+  tools=tk.Frame(right,bg='#171A1F',highlightbackground='#2A3037',highlightthickness=1,padx=17,pady=16)
+  tools.pack(fill='x',pady=(0,12))
+  self.label(tools,'WORKSPACE TOOLS',11,TEXT,True).pack(anchor='w',pady=(0,10))
+  for caption,action in [('Open Machine Registry',lambda:self.show('Machine Registry')),('Troubleshooting Wizard',lambda:self.show('Troubleshooting Wizard')),('Knowledge Library',lambda:self.show('Knowledge Base')),('Shift Calendar',lambda:self.show('Shift Calendar'))]:
+   self.btn(tools,caption,action).pack(fill='x',pady=3)
+  status=tk.Frame(right,bg='#171A1F',highlightbackground='#2A3037',highlightthickness=1,padx=17,pady=15)
+  status.pack(fill='x')
+  self.label(status,'DATA CONNECTION',10,TEXT,True).pack(anchor='w')
+  self.label(status,'●  '+('CSV DATABASE AVAILABLE' if self.path.exists() else 'DATABASE NOT FOUND'),9,'#69CDA2' if self.path.exists() else '#FF8152',True).pack(anchor='w',pady=(8,3))
+  self.label(status,str(self.path),8,MUTED).pack(anchor='w')
  def add_note(self,index=None):
   if not self.require_editor():return
   old=self.notes[index] if index is not None else {}
