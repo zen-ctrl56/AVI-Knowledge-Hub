@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish public GitHub Release v4.2.5 after successful build'
+        description: 'Publish public GitHub Release v4.2.6 after successful build'
         type: boolean
         required: true
         default: false
@@ -42,7 +42,7 @@ jobs:
           name: AVI_Knowledge_Hub_Windows
           path: AVI_Knowledge_Hub_Windows.zip
       - name: Publish versioned GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,7 +51,7 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $tag = $env:GITHUB_REF.Substring(10)
           } else {
-            $tag = 'v4.2.5'
+            $tag = 'v4.2.6'
           }
           if (gh release view $tag --json tagName 2>$null) {
             gh release upload $tag AVI_Knowledge_Hub_Windows.zip --clobber
