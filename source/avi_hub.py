@@ -21,7 +21,7 @@ ISSUES={
 }
 class App:
  def __init__(self,root):
-  self.root=root;self.root.title('ZENTREK  /  AVI Knowledge Hub V4.2.5');self.root.geometry('1320x820');self.root.minsize(1000,680);self.root.configure(bg=BG)
+  self.root=root;self.root.title('ZENTREK  /  AVI Knowledge Hub V4.2.6');self.root.geometry('1320x820');self.root.minsize(1000,680);self.root.configure(bg=BG)
   self.editor_unlocked=False;self.editor_password_hash=self.hash_secret(DEFAULT_EDITOR_PASSWORD);self.load_editor_password()
   self.rows=[];self.path=DEFAULT;self.dirty=False;self.layout_dirty=False;self.machine='AVI-01';self.view='Dashboard'
   self.heartbeat_cache={};self.refresh_job=None;self.machines=[];self.notes=[];self.shapes=[];self.floor_mode='Schematic';self.floor_zoom=1.0;self.layout_path=None;self.drag=None;self.edit_floor=False;self.load_layout()
@@ -39,7 +39,7 @@ class App:
   self.sidebar=tk.Frame(root,bg=SIDEBAR,width=250,highlightbackground=EDGE,highlightthickness=1);self.sidebar.pack(side='left',fill='y',before=self.workspace);self.sidebar.pack_propagate(False)
   tk.Frame(self.sidebar,bg=AMBER,height=3).pack(fill='x',padx=20,pady=(20,0))
   tk.Label(self.sidebar,text='◈  ZENTREK',bg=SIDEBAR,fg=TEXT,font=('Segoe UI Semibold',24,'bold')).pack(anchor='w',padx=22,pady=(25,2))
-  tk.Label(self.sidebar,text='AVI  /  KNOWLEDGE HUB  •  V4.2.5',bg=SIDEBAR,fg=AMBER,font=('Segoe UI',8,'bold')).pack(anchor='w',padx=24,pady=(0,34))
+  tk.Label(self.sidebar,text='AVI  /  KNOWLEDGE HUB  •  V4.2.6',bg=SIDEBAR,fg=AMBER,font=('Segoe UI',8,'bold')).pack(anchor='w',padx=24,pady=(0,34))
   tk.Label(self.sidebar,text='WORKSPACE',bg=SIDEBAR,fg='#87919D',font=('Segoe UI',9,'bold')).pack(anchor='w',padx=24,pady=(0,10))
   self.nav_buttons={}
   for name,caption in [('Dashboard','▦  Dashboard'),('Machine Registry','▤  Machine Registry'),('Troubleshooting Wizard','◇  Troubleshooting'),('Knowledge Base','▣  Knowledge Base'),('Shift Calendar','◷  Shift Calendar')]:
