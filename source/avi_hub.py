@@ -284,6 +284,18 @@ class App:
      widget.bind('<Button-1>',lambda event,fn=select_day:fn())
   self.label(self.main,'2026 source: supplied Flex shift calendar cards. Sundays = RD for all; OFF = scheduled off-group. Public holidays are not included.',9,MUTED).pack(anchor='w',padx=30,pady=(0,12))
  def dashboard(self):
+  host=self.main
+  viewport=tk.Frame(host,bg=BG);viewport.pack(fill='both',expand=True)
+  canvas=tk.Canvas(viewport,bg=BG,highlightthickness=0,bd=0)
+  scrollbar=ttk.Scrollbar(viewport,orient='vertical',command=canvas.yview)
+  canvas.configure(yscrollcommand=scrollbar.set)
+  scrollbar.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True)
+  content=tk.Frame(canvas,bg=BG)
+  window=canvas.create_window((0,0),window=content,anchor='nw')
+  content.bind('<Configure>',lambda event:canvas.configure(scrollregion=canvas.bbox('all')))
+  canvas.bind('<Configure>',lambda event:canvas.itemconfigure(window,width=event.width))
+  canvas.bind('<MouseWheel>',lambda event:canvas.yview_scroll(int(-event.delta/120),'units'))
+  self.main=content
   self.heading('Operations dashboard','Live production overview  /  Immediate attention  /  Knowledge workspace')
   live=[self.machine_display_status(m.get('id','')) for m in self.machines]
   attention=live.count('Attention')+live.count('Maintenance')+live.count('Stopped')
@@ -348,6 +360,7 @@ class App:
   self.label(status,'DATA CONNECTION',10,TEXT,True).pack(anchor='w')
   self.label(status,'●  '+('CSV DATABASE AVAILABLE' if self.path.exists() else 'DATABASE NOT FOUND'),9,'#69CDA2' if self.path.exists() else '#FF8152',True).pack(anchor='w',pady=(8,3))
   self.label(status,str(self.path),8,MUTED).pack(anchor='w')
+  self.main=host
  def add_note(self,index=None):
   if not self.require_editor():return
   old=self.notes[index] if index is not None else {}
