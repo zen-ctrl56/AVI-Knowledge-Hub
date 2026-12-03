@@ -12,7 +12,7 @@ DEFAULT=BASE/'Database'/'AVI_Database.csv'
 STATUSES=['Running','Down','Maintenance','Idle','Attention']
 STATUS_COLORS={'Running':'#39c99a','Down':'#ff6577','Maintenance':'#f6b75e','Idle':'#8193a8','Attention':'#ff875c'}
 SYMBOLS=['▣','◆','●','▲','■','⬢','✚','⚙','▤','◉']
-BG='#090A0C'; PANEL='#141619'; TEXT='#F5F6F8'; MUTED='#98A0AA'; AMBER='#FF922E'; EDGE='#272C32'; SIDEBAR='#0E1013'
+BG='#0B0D10'; PANEL='#171A1F'; TEXT='#F3F4F6'; MUTED='#9AA3AE'; AMBER='#FF7A1A'; EDGE='#2B3037'; SIDEBAR='#101317'
 ISSUES={
  'Camera not detected': [('Is the camera visible in approved device diagnostics?', 'If not, record the camera ID and check approved connection/power procedures.'),('Does the camera application show an error code?', 'Record the exact error and search the knowledge base.')],
  'Program loading failed':[('Is the selected program path correct?', 'Verify against the approved program location; do not modify production programs.'),('Does the message identify a missing file or access error?', 'Record the exact message and follow approved escalation steps.')],
@@ -131,7 +131,7 @@ class App:
   def leave(event):
    if nav:
     active=self.view==next((name for name,b in self.nav_buttons.items() if b==button),None)
-    button.configure(bg='#22201C' if active else SIDEBAR,fg=AMBER if active else MUTED)
+    button.configure(bg='#2A2019' if active else SIDEBAR,fg=AMBER if active else MUTED)
    else:button.configure(bg=base,fg=TEXT)
   button.bind('<Enter>',enter);button.bind('<Leave>',leave)
   return button
@@ -150,7 +150,7 @@ class App:
   if self.refresh_job is not None:
    self.root.after_cancel(self.refresh_job);self.refresh_job=None
   self.view=view;self.clear()
-  for name,button in self.nav_buttons.items():button.configure(bg='#22201C' if name==view else SIDEBAR,fg=AMBER if name==view else MUTED,font=('Segoe UI',10,'bold' if name==view else 'normal'))
+  for name,button in self.nav_buttons.items():button.configure(bg='#2A2019' if name==view else SIDEBAR,fg=AMBER if name==view else MUTED,font=('Segoe UI',10,'bold' if name==view else 'normal'))
   if view=='Dashboard':self.dashboard()
   elif view=='Machine Registry':self.registry()
   elif view=='Troubleshooting Wizard':self.wizard()
@@ -457,7 +457,7 @@ class App:
   for shape in self.shapes:
    try:
     x=float(shape.get('x',.5))*w;y=float(shape.get('y',.5))*h;kind=shape.get('type');label=str(shape.get('label',''))[:45]
-    if kind=='zone':c.create_rectangle(x-75,y-34,x+75,y+34,fill='#20272F',outline='#63809c',dash=(5,4),tags=('shape',shape['id']));c.create_text(x,y,text=label,fill='#E1E8EF',tags=('shape',shape['id']))
+    if kind=='zone':c.create_rectangle(x-75,y-34,x+75,y+34,fill='#24282E',outline=AMBER,dash=(5,4),tags=('shape',shape['id']));c.create_text(x,y,text=label,fill='#E1E8EF',tags=('shape',shape['id']))
     elif kind=='wall':c.create_line(x-70,y,x+70,y,fill='#A2ABB6',width=7,tags=('shape',shape['id']))
     else:c.create_text(x,y,text=label,fill=AMBER,font=('Segoe UI',11,'bold'),tags=('shape',shape['id']))
    except (ValueError,TypeError,KeyError):continue
