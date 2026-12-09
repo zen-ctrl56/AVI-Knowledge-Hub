@@ -1,0 +1,17 @@
+# Local runtime / production data (never commit these)
+Database/AVI_Database.csv
+Database/Heartbeats/
+Database/Attachments/
+Database/ZENTREK_Floorplan.json
+Database/Wizard_Flows.json
+Database/ZENTREK_Editor.json
+
+# Build and Python artifacts
+build/
+dist/
+*.spec
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+screenshots/
