@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: zentrek-avi-windows-build
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -44,7 +48,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build standalone EXE
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AVI_Knowledge_Hub --collect-all PySide6 --collect-all shiboken6 avi_hub_qt.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AVI_Knowledge_Hub avi_hub_qt.py
 
       - name: Package EXE and required support files
         shell: pwsh
