@@ -4,22 +4,24 @@ ZENTREK / AVI Knowledge Hub  -  native desktop edition (PySide6 / Qt)
 No Tkinter, no browser, no web server.  Backend rules live in avi_core.py (unchanged data logic).
 Run:  pip install PySide6   then   python avi_hub_qt.py
 """
-import base64, copy, sys, uuid
+import base64, copy, math, os, queue, sys, threading, uuid
 from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QPointF, QUrl, QByteArray, QSettings, Signal
 from PySide6.QtGui import (QIcon, QPixmap, QPainter, QColor, QPen, QBrush, QFont, QDesktopServices,
-                           QShortcut, QKeySequence, QPainterPath, QLinearGradient)
+                           QShortcut, QKeySequence, QPainterPath, QLinearGradient, QPolygonF, QGuiApplication)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
                                QHBoxLayout, QGridLayout, QScrollArea, QLineEdit, QTextEdit, QComboBox, QDialog,
                                QMessageBox, QFileDialog, QTableWidget, QTableWidgetItem, QHeaderView,
                                QAbstractItemView, QStackedWidget, QTextBrowser, QListWidget, QListWidgetItem,
                                QGraphicsView, QGraphicsScene, QGraphicsItem, QInputDialog, QSizePolicy,
-                               QProgressBar, QSplitter)
+                               QProgressBar, QSplitter, QCheckBox, QToolTip, QGraphicsPathItem, QGraphicsPolygonItem,
+                               QGraphicsEllipseItem)
 
 from avi_core import Backend, ApiError, FIELDS, EDITOR_USER, VERSION
+from avi_extras import Extras, FleetStore, auto_layout, new_graph, legacy_to_graph, is_graph
 
 # ───────────────────────── icons (24px stroke set, rendered through QtSvg) ─────────────────────────
 ICONS = {
@@ -67,6 +69,18 @@ ICONS = {
 "ok": '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
 "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
 "undo": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+"activity": '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+"terminal": '<path d="m4 17 6-6-6-6M12 19h8"/>',
+"monitor": '<rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/>',
+"download": '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+"workflow": '<rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
+"folderplus": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/>',
+"eye": '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+"cat": '<path d="M3 6h7l2 2h9v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+"link": '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+"target": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
+"fit": '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
+"wand": '<path d="m15 4 1.5 3L20 8.5 16.5 10 15 13l-1.5-3L10 8.5 13.5 7zM5 14l.8 1.7L7.5 16.5l-1.7.8L5 19l-.8-1.7L2.5 16.5l1.7-.8z"/>',
 }
 _icon_cache = {}
 
@@ -90,6 +104,19 @@ def pix(name, color="#000000", size=20, stroke=1.8):
 
 def icon(name, color="#000000", size=18):
     return QIcon(pix(name, color, size))
+
+
+def asset_path(name):
+    for base in (Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)), Path(__file__).resolve().parent):
+        p = base / "assets" / name
+        if p.exists():
+            return p
+    return None
+
+
+def app_icon():
+    p = asset_path("zentrek.png")
+    return QIcon(str(p)) if p else QIcon()
 
 
 # ───────────────────────── themes ─────────────────────────
@@ -127,7 +154,7 @@ QToolTip {{ background: {t['ink']}; color: {t['surface']}; border: 0; padding: 6
 QLabel[cls="brand"] {{ color: #FFFFFF; font-size: 16px; font-weight: 700; }}
 QLabel[cls="brandsub"] {{ color: #FF8A2B; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}
 QLabel[cls="navh"] {{ color: #707070; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 14px 12px 6px 12px; }}
-QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 10px 14px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
+QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 8px 14px; min-height: 20px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
 QPushButton#nav:hover {{ background: rgba(255,255,255,0.07); color: #FFFFFF; }}
 QPushButton#nav[active="true"] {{ background: rgba(255,106,0,0.20); color: #FFFFFF; font-weight: 600; border-left: 3px solid #FF6A00; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
 #editorcard {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }}
@@ -189,6 +216,10 @@ QProgressBar {{ background: {t['line2']}; border: 0; border-radius: 3px; max-hei
 QFrame#day {{ background: {t['surface']}; border: 1px solid {t['line']}; border-radius: 12px; }}
 QFrame#day[sel="true"] {{ border: 2px solid {t['brand']}; }}
 QFrame#day[out="true"] {{ background: {t['surface2']}; }}
+QCheckBox {{ spacing: 9px; padding: 3px 0; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {t['line']}; border-radius: 5px; background: {t['surface']}; }}
+QCheckBox::indicator:checked {{ background: {t['brand']}; border-color: {t['brand']}; }}
+QWidget#pageinner {{ background: transparent; }}
 QFrame#toast {{ background: #151515; border: 1px solid #FF6A00; border-radius: 12px; }}
 QFrame#toast[err="true"] {{ background: #7F1D1D; }}
 QFrame#toast QLabel {{ color: #FFFFFF; font-weight: 500; }}
@@ -236,10 +267,34 @@ def iconbtn(ic, cb, kind="gh", tip=None, small=True, color=None):
     return b
 
 
-def card(spacing=12, margins=(20, 18, 20, 20), flat=False):
+class CardLayout(QVBoxLayout):
+    """Vertical layout that keeps content packed at the top: any extra height goes to a hidden spacer,
+    so rows never spread apart when a neighbouring card is taller."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.insertStretch(0, 0)
+
+    def _at(self):
+        return max(self.count() - 1, 0)
+
+    def addWidget(self, w, *a):
+        self.insertWidget(self._at(), w, *a)
+
+    def addLayout(self, l, *a):
+        self.insertLayout(self._at(), l, *a)
+
+    def addStretch(self, n=0):
+        self.insertStretch(self._at(), n)
+
+    def addSpacing(self, n):
+        self.insertSpacing(self._at(), n)
+
+
+def card(spacing=12, margins=(20, 18, 20, 20), flat=False, fill=False):
     f = QFrame()
     f.setObjectName("cardflat" if flat else "card")
-    lay = QVBoxLayout(f)
+    lay = QVBoxLayout(f) if fill else CardLayout(f)
     lay.setContentsMargins(*margins)
     lay.setSpacing(spacing)
     return f, lay
@@ -335,14 +390,23 @@ class Page(QScrollArea):
         super().__init__()
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def reset(self):
         body = QWidget()
         body.setObjectName("pagebody")
-        lay = QVBoxLayout(body)
+        outer = QHBoxLayout(body)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        inner = QWidget()
+        inner.setObjectName("pageinner")
+        inner.setMaximumWidth(1560)
+        lay = QVBoxLayout(inner)
         lay.setContentsMargins(28, 26, 28, 36)
         lay.setSpacing(18)
+        outer.addStretch(1)
+        outer.addWidget(inner, 1000)
+        outer.addStretch(1)
         self.setWidget(body)
         return lay
 
@@ -603,13 +667,545 @@ class FloorView(QGraphicsView):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        h = int(max(430, min(840, self.width() * SCENE_H / SCENE_W)))
+        if self.height() != h:
+            self.setFixedHeight(h)
         self.fit()
+
+
+# ───────────────────────── telemetry chart ─────────────────────────
+class HourChart(QWidget):
+    """24 bars: average machines running per hour (orange) with machines-down stacked on top (red)."""
+
+    def __init__(self, hours, peak_hour):
+        super().__init__()
+        self.hours, self.peak = hours, peak_hour
+        self.setMinimumHeight(250)
+        self.setMouseTracking(True)
+        self.geo = (40, 12, 14, 32)
+
+    def _slot(self, x):
+        l, r, t, b = self.geo
+        bw = (self.width() - l - r) / 24
+        i = int((x - l) // bw) if bw > 0 else -1
+        return i if 0 <= i < 24 else None
+
+    def mouseMoveEvent(self, e):
+        i = self._slot(e.position().x())
+        if i is None:
+            QToolTip.hideText()
+            return
+        h = self.hours[i]
+        if not h["samples"]:
+            txt = f"{i:02d}:00 – no data"
+        else:
+            txt = (f"{i:02d}:00–{(i + 1) % 24:02d}:00\nRunning (avg): {h['run']:.1f} of {h['n']}\nDown (avg): {h['down']:.1f}\n"
+                   f"Utilisation: {h['util']}%\nStop events: {h['stops']}")
+        QToolTip.showText(e.globalPosition().toPoint(), txt, self)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        l, r, t, b = self.geo
+        W, H = self.width(), self.height()
+        cw, ch = W - l - r, H - t - b
+        n = max([h["n"] for h in self.hours] + [1])
+        f = QFont(self.font())
+        f.setPointSize(8)
+        p.setFont(f)
+        for i in range(5):
+            y = t + ch * (1 - i / 4)
+            p.setPen(QPen(QColor(T["line2"]), 1))
+            p.drawLine(QPointF(l, y), QPointF(W - r, y))
+            p.setPen(QColor(T["ink3"]))
+            p.drawText(QRectF(0, y - 8, l - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(round(n * i / 4)))
+        bw = cw / 24
+        for h in self.hours:
+            x = l + h["hour"] * bw + bw * 0.16
+            w = bw * 0.68
+            if h["samples"]:
+                rh, dh = ch * h["run"] / n, ch * h["down"] / n
+                is_peak = h["hour"] == self.peak
+                c = QColor(T["brand"])
+                if not is_peak:
+                    c.setAlpha(150)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(c)
+                p.drawRoundedRect(QRectF(x, t + ch - rh, w, max(rh, 2)), 4, 4)
+                if dh > 0:
+                    red = QColor("#EF4444")
+                    red.setAlpha(190)
+                    p.setBrush(red)
+                    p.drawRoundedRect(QRectF(x, t + ch - rh - dh, w, dh), 4, 4)
+                if is_peak:
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(QColor(T["ink"]), 2))
+                    p.drawRoundedRect(QRectF(x - 1, t + ch - rh - dh - 1, w + 2, rh + dh + 2), 5, 5)
+            else:
+                p.setPen(QPen(QColor(T["line"]), 2))
+                p.drawLine(QPointF(x + w * 0.2, t + ch - 1), QPointF(x + w * 0.8, t + ch - 1))
+            if h["hour"] % 3 == 0:
+                p.setPen(QColor(T["ink3"]))
+                p.drawText(QRectF(x - 10, t + ch + 8, w + 20, 16), Qt.AlignmentFlag.AlignCenter, f"{h['hour']:02d}")
+        p.end()
+
+
+# ───────────────────────── flow-chart designer ─────────────────────────
+FLOW_W, FLOW_QH, FLOW_OH = 244, 100, 88
+
+
+class FlowPortItem(QGraphicsEllipseItem):
+    def __init__(self, node, kind):
+        super().__init__(-9, -9, 18, 18, node)
+        self.node, self.kind = node, kind
+        self.setPos(-60 if kind == "yes" else 60, FLOW_QH / 2)
+        self.setBrush(QBrush(QColor("#10B981" if kind == "yes" else "#EF4444")))
+        self.setPen(QPen(QColor(T["surface"]), 2.5))
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setToolTip(f"Drag from here onto another node to set the {kind.upper()} path")
+        self.setZValue(3)
+
+
+class FlowNodeItem(QGraphicsItem):
+    def __init__(self, ed, nid):
+        super().__init__()
+        self.ed, self.nid = ed, nid
+        n = self.node
+        self.setPos(float(n.get("x", 0)), float(n.get("y", 0)))
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, True)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        self.ports = {"yes": FlowPortItem(self, "yes"), "no": FlowPortItem(self, "no")}
+        self.sync()
+
+    @property
+    def node(self):
+        return self.ed.graph["nodes"][self.nid]
+
+    def height(self):
+        return FLOW_QH if self.node["type"] == "question" else FLOW_OH
+
+    def sync(self):
+        q = self.node["type"] == "question"
+        for k, p in self.ports.items():
+            p.setVisible(q)
+            p.setPos(-60 if k == "yes" else 60, self.height() / 2)
+        self.prepareGeometryChange()
+        self.update()
+
+    def boundingRect(self):
+        h = self.height()
+        return QRectF(-FLOW_W / 2 - 10, -h / 2 - 28, FLOW_W + 20, h + 66)
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+            self.node["x"], self.node["y"] = value.x(), value.y()
+            self.ed.on_node_moved()
+        return super().itemChange(change, value)
+
+    def paint(self, p, opt, widget=None):
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        n = self.node
+        q = n["type"] == "question"
+        h = self.height()
+        r = QRectF(-FLOW_W / 2, -h / 2, FLOW_W, h)
+        accent = QColor(T["brand"] if q else "#10B981")
+        sel = self.isSelected()
+        if sel:
+            glow = QColor(accent)
+            glow.setAlpha(60)
+            p.setPen(QPen(glow, 10))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r, 16, 16)
+        p.setBrush(QColor(T["surface"]))
+        p.setPen(QPen(accent if not sel else QColor(T["ink"]), 2.2 if not sel else 2.6))
+        p.drawRoundedRect(r, 14, 14)
+        badge = QRectF(r.x() + 12, r.y() + 12, 28, 28)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(accent)
+        p.drawRoundedRect(badge, 9, 9)
+        f = QFont(self.ed.owner.font())
+        f.setPointSize(11)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#0A0A0A"))
+        p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "?" if q else "✓")
+        f.setPointSize(9)
+        p.setFont(f)
+        p.setPen(QColor(T["ink"]))
+        txt = n.get("text") or ("(empty question)" if q else "(empty outcome)")
+        if len(txt) > 86:
+            txt = txt[:85] + "…"
+        flags = Qt.AlignmentFlag.AlignLeft.value | Qt.AlignmentFlag.AlignVCenter.value | Qt.TextFlag.TextWordWrap.value
+        p.drawText(QRectF(r.x() + 50, r.y() + 8, FLOW_W - 62, h - 16 - (10 if q else 0)), flags, txt)
+        if self.nid == self.ed.graph.get("start"):
+            tag = QRectF(r.x() + 2, r.y() - 22, 52, 17)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#10B981"))
+            p.drawRoundedRect(tag, 8, 8)
+            f.setPointSize(7)
+            p.setFont(f)
+            p.setPen(QColor("#04130D"))
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "START")
+        if q:
+            f.setPointSize(7)
+            p.setFont(f)
+            p.setPen(QColor("#10B981"))
+            p.drawText(QRectF(-60 - 22, h / 2 + 11, 44, 14), Qt.AlignmentFlag.AlignCenter, "YES")
+            p.setPen(QColor("#EF4444"))
+            p.drawText(QRectF(60 - 22, h / 2 + 11, 44, 14), Qt.AlignmentFlag.AlignCenter, "NO")
+
+
+class FlowScene(QGraphicsScene):
+    def __init__(self, ed):
+        super().__init__()
+        self.ed = ed
+        self.conn = None
+        self.temp = None
+
+    def _pick(self, pos):
+        for it in self.items(pos):
+            if isinstance(it, (FlowPortItem, FlowNodeItem)):
+                return it
+        return None
+
+    def _temp_path(self, pos):
+        node, kind = self.conn
+        src = self.ed.node_items[node].ports[kind].scenePos()
+        path = QPainterPath(src)
+        path.cubicTo(QPointF(src.x(), src.y() + 70), QPointF(pos.x(), pos.y() - 70), pos)
+        self.temp.setPath(path)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            it = self._pick(e.scenePos())
+            if isinstance(it, FlowPortItem):
+                self.conn = (it.node.nid, it.kind)
+                self.temp = QGraphicsPathItem()
+                self.temp.setPen(QPen(QColor("#10B981" if it.kind == "yes" else "#EF4444"), 2.6, Qt.PenStyle.DashLine))
+                self.temp.setZValue(5)
+                self.addItem(self.temp)
+                self._temp_path(e.scenePos())
+                e.accept()
+                return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self.conn:
+            self._temp_path(e.scenePos())
+            e.accept()
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self.conn:
+            src, kind = self.conn
+            tgt = self._pick(e.scenePos())
+            tn = tgt if isinstance(tgt, FlowNodeItem) else (tgt.node if isinstance(tgt, FlowPortItem) else None)
+            self.conn = None
+            if self.temp is not None:
+                self.removeItem(self.temp)
+                self.temp = None
+            if tn is not None and tn.nid != src:
+                self.ed.set_link(src, kind, tn.nid)
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+
+class FlowView(QGraphicsView):
+    def __init__(self, scene, ed):
+        super().__init__(scene)
+        self.ed = ed
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setStyleSheet(f"border:1px solid {T['line']};border-radius:16px;")
+        self.setMinimumHeight(560)
+
+    def drawBackground(self, p, rect):
+        p.fillRect(rect, QColor(T["surface"]))
+        p.setPen(QPen(QColor(T["line"]), 2))
+        step = 40
+        x0, y0 = int(rect.left() // step) * step, int(rect.top() // step) * step
+        p.drawPoints([QPointF(x, y) for x in range(x0, int(rect.right()) + step, step) for y in range(y0, int(rect.bottom()) + step, step)])
+
+    def wheelEvent(self, e):
+        s = 1.15 if e.angleDelta().y() > 0 else 1 / 1.15
+        cur = self.transform().m11()
+        if 0.25 < cur * s < 2.5:
+            self.scale(s, s)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and not e.isAutoRepeat():
+            self.ed.delete_selected()
+            return
+        super().keyPressEvent(e)
+
+    def fit_all(self):
+        rect = self.scene().itemsBoundingRect()
+        if rect.isEmpty():
+            return
+        self.fitInView(rect.adjusted(-90, -70, 90, 90), Qt.AspectRatioMode.KeepAspectRatio)
+        s = self.transform().m11()
+        if s > 1.05:
+            self.scale(1.05 / s, 1.05 / s)
+
+
+class FlowEditor(QWidget):
+    """Visual process-flow editor. Works directly on owner.flow_state['graph'] so a rebuild never loses edits."""
+
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+        self.graph = owner.flow_state["graph"]
+        self.node_items, self.edge_items = {}, []
+        self.sel = None
+        self._building = False
+        self.scene = FlowScene(self)
+        self.scene.setSceneRect(-2600, -900, 5200, 3400)
+        self.view = FlowView(self.scene, self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(12)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(btn("Question", "plus", "sm", lambda: self.add_node("question"), color=T["brand"]))
+        bar.addWidget(btn("Outcome", "plus", "sm", lambda: self.add_node("outcome"), color="#10B981"))
+        bar.addWidget(btn("Auto-arrange", "wand", "sm", self.auto_arrange))
+        bar.addWidget(btn("Fit to screen", "fit", "sm", self.view.fit_all))
+        bar.addWidget(btn("Delete selected", "trash", "sm", self.delete_selected))
+        bar.addStretch(1)
+        bar.addWidget(lab("Drag nodes · drag a green YES / red NO dot onto another node to connect · scroll to zoom · drag empty space to pan", "faint"))
+        root.addLayout(bar)
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        row.addWidget(self.view, 1)
+        self.insp_card, self.insp = card(10, (20, 18, 20, 18), fill=True)
+        self.insp_card.setFixedWidth(350)
+        row.addWidget(self.insp_card)
+        root.addLayout(row, 1)
+        self.rebuild()
+        self.scene.selectionChanged.connect(self.on_select)
+        QTimer.singleShot(60, self.view.fit_all)
+
+    # ── model → scene ──
+    def rebuild(self):
+        self._building = True
+        self.scene.clear()
+        self.node_items, self.edge_items = {}, []
+        for nid in self.graph["nodes"]:
+            it = FlowNodeItem(self, nid)
+            self.scene.addItem(it)
+            self.node_items[nid] = it
+        self.redraw_edges()
+        self._building = False
+        self.build_inspector()
+
+    def redraw_edges(self):
+        for it in self.edge_items:
+            if it.scene() is not None:
+                self.scene.removeItem(it)
+        self.edge_items = []
+        for nid, ni in self.node_items.items():
+            node = self.graph["nodes"][nid]
+            if node["type"] != "question":
+                continue
+            for kind in ("yes", "no"):
+                tid = node.get(kind)
+                ti = self.node_items.get(tid)
+                if ti is None:
+                    continue
+                p0 = ni.ports[kind].scenePos()
+                p1 = ti.mapToScene(QPointF(0, -ti.height() / 2))
+                dy = max(70.0, abs(p1.y() - p0.y()) * 0.5)
+                c1, c2 = QPointF(p0.x(), p0.y() + dy), QPointF(p1.x(), p1.y() - dy)
+                path = QPainterPath(p0)
+                path.cubicTo(c1, c2, p1)
+                col = QColor("#10B981" if kind == "yes" else "#EF4444")
+                curve = QGraphicsPathItem(path)
+                curve.setPen(QPen(col, 2.6))
+                curve.setZValue(-1)
+                curve.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                self.scene.addItem(curve)
+                ang = math.atan2(p1.y() - c2.y(), p1.x() - c2.x())
+                a1 = QPointF(p1.x() - 13 * math.cos(ang - 0.42), p1.y() - 13 * math.sin(ang - 0.42))
+                a2 = QPointF(p1.x() - 13 * math.cos(ang + 0.42), p1.y() - 13 * math.sin(ang + 0.42))
+                head = QGraphicsPolygonItem(QPolygonF([p1, a1, a2]))
+                head.setBrush(QBrush(col))
+                head.setPen(QPen(Qt.PenStyle.NoPen))
+                head.setZValue(-1)
+                head.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                self.scene.addItem(head)
+                self.edge_items += [curve, head]
+
+    def mark_dirty(self):
+        self.owner.flow_state["dirty"] = True
+
+    def on_node_moved(self):
+        if not self._building:
+            self.mark_dirty()
+            self.redraw_edges()
+
+    def label_of(self, nid):
+        n = self.graph["nodes"][nid]
+        t = (n.get("text") or "(empty)").replace("\n", " ")
+        t = t[:38] + "…" if len(t) > 38 else t
+        idx = list(self.graph["nodes"]).index(nid) + 1
+        return f"{idx}. {'Q' if n['type'] == 'question' else '✓'}  {t}"
+
+    # ── editing operations ──
+    def add_node(self, kind):
+        nodes = self.graph["nodes"]
+        k = 1
+        while f"{'n' if kind == 'question' else 'o'}{k}" in nodes:
+            k += 1
+        nid = f"{'n' if kind == 'question' else 'o'}{k}"
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        nodes[nid] = {"type": kind, "text": "New question?" if kind == "question" else "New outcome", "guidance": "",
+                      "x": c.x() + 20 * len(nodes) % 120, "y": c.y() + 20 * len(nodes) % 120}
+        if kind == "question":
+            nodes[nid]["yes"] = nodes[nid]["no"] = None
+        if not self.graph.get("start") or self.graph["start"] not in nodes:
+            self.graph["start"] = nid
+        self.mark_dirty()
+        self.rebuild()
+        self.node_items[nid].setSelected(True)
+
+    def delete_selected(self):
+        if not self.sel or self.sel not in self.graph["nodes"]:
+            return
+        nid = self.sel
+        if len(self.graph["nodes"]) <= 1:
+            self.owner.toast("A flow needs at least one node.", True)
+            return
+        self.graph["nodes"].pop(nid)
+        for n in self.graph["nodes"].values():
+            for k in ("yes", "no"):
+                if n.get(k) == nid:
+                    n[k] = None
+        if self.graph.get("start") == nid:
+            self.graph["start"] = next((i for i, n in self.graph["nodes"].items() if n["type"] == "question"), next(iter(self.graph["nodes"])))
+        self.sel = None
+        self.mark_dirty()
+        self.rebuild()
+
+    def set_link(self, src, kind, tgt):
+        self.graph["nodes"][src][kind] = tgt
+        self.mark_dirty()
+        self.redraw_edges()
+        if self.sel == src:
+            self.build_inspector()
+
+    def set_start(self, nid):
+        self.graph["start"] = nid
+        self.mark_dirty()
+        for it in self.node_items.values():
+            it.update()
+        self.build_inspector()
+
+    def auto_arrange(self):
+        auto_layout(self.graph)
+        self._building = True
+        for nid, it in self.node_items.items():
+            n = self.graph["nodes"][nid]
+            it.setPos(n["x"], n["y"])
+        self._building = False
+        self.mark_dirty()
+        self.redraw_edges()
+        self.view.fit_all()
+
+    # ── inspector ──
+    def on_select(self):
+        if self._building:
+            return
+        try:
+            items = [i for i in self.scene.selectedItems() if isinstance(i, FlowNodeItem)]
+        except RuntimeError:
+            return
+        self.sel = items[0].nid if items else None
+        self.build_inspector()
+
+    def build_inspector(self):
+        clear_layout(self.insp)
+        v = self.insp
+        nodes = self.graph["nodes"]
+        if not self.sel or self.sel not in nodes:
+            v.addWidget(lab("Flow chart", "h3"))
+            v.addWidget(lab("Click a node to edit its text, guidance and where YES / NO lead.", "muted", True))
+            for t in ("1.  Add a Question or Outcome with the buttons above.",
+                      "2.  Drag the green YES and red NO dots onto the next node.",
+                      "3.  Outcomes are the end of a path — put the fix in the guidance.",
+                      "4.  Mark one question as START, then press Save flow."):
+                v.addWidget(lab(t, "faint", True))
+            v.addStretch(1)
+            return
+        n, nid = nodes[self.sel], self.sel
+        item = self.node_items[nid]
+        v.addWidget(lab("Edit node", "h3"))
+        tc = QComboBox()
+        tc.addItem("Question  (YES / NO)", "question")
+        tc.addItem("Outcome  (end of path)", "outcome")
+        tc.setCurrentIndex(0 if n["type"] == "question" else 1)
+        v.addLayout(field("Node type", tc))
+        te = QTextEdit()
+        te.setPlainText(n.get("text", ""))
+        te.setFixedHeight(84)
+        v.addLayout(field("Question" if n["type"] == "question" else "Result title", te))
+        ge = QTextEdit()
+        ge.setPlainText(n.get("guidance", ""))
+        ge.setFixedHeight(110)
+        v.addLayout(field("Guidance / instructions", ge))
+
+        def on_text():
+            n["text"] = te.toPlainText()[:300]
+            item.update()
+            self.mark_dirty()
+
+        def on_guid():
+            n["guidance"] = ge.toPlainText()[:2000]
+            self.mark_dirty()
+
+        def on_type(_):
+            n["type"] = tc.currentData()
+            if n["type"] == "question":
+                n.setdefault("yes", None)
+                n.setdefault("no", None)
+            item.sync()
+            self.mark_dirty()
+            self.redraw_edges()
+            QTimer.singleShot(0, self.build_inspector)
+        te.textChanged.connect(on_text)
+        ge.textChanged.connect(on_guid)
+        tc.currentIndexChanged.connect(on_type)
+        if n["type"] == "question":
+            for kind, caption in (("yes", "If YES, go to"), ("no", "If NO, go to")):
+                cb = QComboBox()
+                cb.addItem("— end of checklist —", None)
+                cur = 0
+                for i, other in enumerate([o for o in nodes if o != nid]):
+                    cb.addItem(self.label_of(other), other)
+                    if n.get(kind) == other:
+                        cur = i + 1
+                cb.setCurrentIndex(cur)
+                cb.currentIndexChanged.connect(lambda _=0, kd=kind, c=cb: self.set_link(nid, kd, c.currentData()))
+                v.addLayout(field(caption, cb))
+        row = QHBoxLayout()
+        if self.graph.get("start") != nid and n["type"] == "question":
+            row.addWidget(btn("Make START", "play", "sm", lambda: self.set_start(nid)))
+        row.addWidget(btn("Delete", "trash", "dng", self.delete_selected))
+        row.addStretch(1)
+        v.addLayout(row)
+        v.addStretch(1)
 
 
 # ───────────────────────── main window ─────────────────────────
 class MainWindow(QMainWindow):
     NAV = [("dashboard", "Dashboard", "dashboard"), ("registry", "Machine Registry", "cpu"),
-           ("wizard", "Troubleshooting", "route"), ("knowledge", "Knowledge Base", "book"), ("shift", "Shift Calendar", "calendar")]
+           ("wizard", "Troubleshooting", "route"), ("knowledge", "Knowledge Base", "book"), ("shift", "Shift Calendar", "calendar"),
+           ("telemetry", "Telemetry", "activity"), ("tools", "Tools Launcher", "terminal"), ("remote", "Remote Fleet", "monitor")]
 
     def __init__(self):
         super().__init__()
@@ -619,6 +1215,7 @@ class MainWindow(QMainWindow):
             self.theme = "dark"
         T.update(THEMES[self.theme])
         self.be = Backend()
+        self.ex = Extras(self.be)
         self.token = None
         self.view = "dashboard"
         self.status = {}
@@ -627,14 +1224,23 @@ class MainWindow(QMainWindow):
         self.floor = dict(mode="visual", zoom=1.0, edit=False, sel=None, filter=None, list=False)
         self.floor_scale_hint = 1.0
         self.kb = dict(q="", cat="all", sel=None)
-        self.wiz = dict(issue=None, machine="", step=0, answers=[], done=None)
+        self.wiz = dict(issue=None, machine="", step=0, answers=[], done=None, node=None, mode="run")
+        self.flow_state = dict(name=None, graph=None, dirty=False)
+        self.flow_editor = None
+        self.tele = dict(day=date.today())
+        self.tools_state = dict(q="", hidden=False)
+        self.tools_grid = None
+        self._tools_all = []
+        self.remote = dict(cat=None, q="", online={})
+        self.remote_box = None
+        self.ping_q, self.ping_pending = queue.Queue(), 0
         today = date.today()
         self.shift = dict(y=today.year if today.year == 2026 else 2026, m=today.month if today.year == 2026 else 11,
                           d=today.day if today.year == 2026 else 20)
         self.toast_frame = None
         self.setWindowTitle("ZENTREK  /  AVI Knowledge Hub")
         self.resize(1480, 920)
-        self.setMinimumSize(1080, 680)
+        self.setMinimumSize(1100, 720)
         self.pages = {}
         self._build_shell()
         self.sync_layout()
@@ -643,6 +1249,13 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_status)
         self.timer.start(15000)
+        self.tele_timer = QTimer(self)
+        self.tele_timer.timeout.connect(self.telemetry_tick)
+        self.tele_timer.start(30000)
+        QTimer.singleShot(4000, self.telemetry_tick)
+        self.ping_timer = QTimer(self)
+        self.ping_timer.setInterval(250)
+        self.ping_timer.timeout.connect(self._drain_ping)
         self.apply_theme()
         self.go("dashboard")
 
@@ -746,15 +1359,33 @@ class MainWindow(QMainWindow):
         sb = QFrame()
         sb.setObjectName("sidebar")
         sb.setFixedWidth(260)
-        sl = QVBoxLayout(sb)
-        sl.setContentsMargins(14, 22, 14, 14)
+        outer = QVBoxLayout(sb)
+        outer.setContentsMargins(0, 0, 0, 14)
+        outer.setSpacing(0)
+        side_scroll = QScrollArea()
+        side_scroll.setWidgetResizable(True)
+        side_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollBar:vertical{width:6px;}")
+        side_scroll.viewport().setAutoFillBackground(False)
+        side_inner = QWidget()
+        side_inner.setObjectName("sideinner")
+        side_inner.setStyleSheet("#sideinner{background:transparent;}")
+        side_scroll.setWidget(side_inner)
+        outer.addWidget(side_scroll, 1)
+        sl = QVBoxLayout(side_inner)
+        sl.setContentsMargins(14, 22, 14, 6)
         sl.setSpacing(2)
         brand = QHBoxLayout()
         logo = QLabel()
         logo.setFixedSize(40, 40)
         logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo.setPixmap(pix("logo", "#FFFFFF", 22))
-        logo.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FF6A00,stop:1 #FFB347);border-radius:12px;")
+        zp = asset_path("zentrek.png")
+        if zp:
+            logo.setPixmap(QPixmap(str(zp)).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        else:
+            logo.setPixmap(pix("logo", "#FFFFFF", 22))
+            logo.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FF6A00,stop:1 #FFB347);border-radius:12px;")
         brand.addWidget(logo)
         bc = QVBoxLayout()
         bc.setSpacing(0)
@@ -767,6 +1398,8 @@ class MainWindow(QMainWindow):
         sl.addWidget(lab("WORKSPACE", "navh"))
         self.nav_btns = {}
         for key, text, ic in self.NAV:
+            if key == "telemetry":
+                sl.addWidget(lab("OPERATIONS", "navh"))
             b = QPushButton("  " + text)
             b.setObjectName("nav")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -785,6 +1418,9 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, c=cb: c())
             sl.addWidget(b)
         sl.addStretch(1)
+        foot = QVBoxLayout()
+        foot.setContentsMargins(14, 8, 14, 0)
+        foot.setSpacing(4)
         ec = QFrame()
         ec.setObjectName("editorcard")
         eh = QHBoxLayout(ec)
@@ -809,12 +1445,13 @@ class MainWindow(QMainWindow):
         kb.setCursor(Qt.CursorShape.PointingHandCursor)
         kb.clicked.connect(self.password_dialog)
         eh.addWidget(kb)
-        sl.addWidget(ec)
+        foot.addWidget(ec)
         self.ed_btn = QPushButton()
         self.ed_btn.setObjectName("nav")
         self.ed_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.ed_btn.clicked.connect(self.toggle_editor)
-        sl.addWidget(self.ed_btn)
+        foot.addWidget(self.ed_btn)
+        outer.addLayout(foot)
         h.addWidget(sb)
         # right
         right = QVBoxLayout()
@@ -920,7 +1557,8 @@ class MainWindow(QMainWindow):
     def _refresh_now(self):
         self.refresh_chrome()
         {"dashboard": self.build_dashboard, "registry": self.build_registry, "wizard": self.build_wizard,
-         "knowledge": self.build_knowledge, "shift": self.build_shift}[self.view]()
+         "knowledge": self.build_knowledge, "shift": self.build_shift, "telemetry": self.build_telemetry,
+         "tools": self.build_tools, "remote": self.build_remote}[self.view]()
 
     def poll_status(self):
         if QApplication.activeModalWidget() is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
@@ -1101,7 +1739,7 @@ class MainWindow(QMainWindow):
         card_header(v, "Fleet status", "Heartbeat-derived production state", btn("View floor", "right", "gh", lambda: self.go("registry")))
         row = QHBoxLayout()
         row.setSpacing(28)
-        row.addWidget(Donut(counts, len(ms)))
+        row.addWidget(Donut(counts, len(ms)), 0, Qt.AlignmentFlag.AlignTop)
         leg = QVBoxLayout()
         leg.setSpacing(10)
         for key in ORDER:
@@ -1125,6 +1763,7 @@ class MainWindow(QMainWindow):
             n.setAlignment(Qt.AlignmentFlag.AlignRight)
             r.addWidget(n)
             leg.addLayout(r)
+        leg.addStretch(1)
         row.addLayout(leg, 1)
         v.addLayout(row)
         grid.addWidget(f, 0, 0)
@@ -1342,7 +1981,6 @@ class MainWindow(QMainWindow):
             lay.addWidget(self.machine_table())
         else:
             self.view_floor = FloorView(self)
-            self.view_floor.setMinimumHeight(430)
             sc = self.view_floor.scene()
             for s in self.lay["shapes"]:
                 sc.addItem(ShapeItem(self, s))
@@ -1393,7 +2031,7 @@ class MainWindow(QMainWindow):
             t.setRowHeight(i, 46)
         t.cellClicked.connect(lambda r, c: self.machine_dialog(rows[r]["id"]))
         t.setMinimumHeight(min(640, 60 + 46 * max(len(rows), 1)))
-        f, v = card(0, (0, 0, 0, 0))
+        f, v = card(0, (0, 0, 0, 0), fill=True)
         v.addWidget(t)
         return f
 
@@ -1599,6 +2237,9 @@ class MainWindow(QMainWindow):
 
     # ═════════════════════════ WIZARD ═════════════════════════
     def build_wizard(self):
+        if self.wiz.get("mode") == "design":
+            self.build_flow_designer()
+            return
         page = self.pages["wizard"]
         lay = page.reset()
         W = self.wiz
@@ -1608,8 +2249,11 @@ class MainWindow(QMainWindow):
             W["issue"] = names[0] if names else None
         if not W["machine"] and self.lay["machines"]:
             W["machine"] = self.lay["machines"][0]["id"]
-        steps = flows.get(W["issue"], [])
-        page_header(lay, "Guided troubleshooting", "Interactive decision paths and site-approved guidance", [btn("Edit wizard flow", "pencil", None, self.flow_dialog)])
+        flow = flows.get(W["issue"])
+        graph = is_graph(flow)
+        steps = flow if isinstance(flow, list) else []
+        page_header(lay, "Guided troubleshooting", "Interactive decision paths and site-approved guidance",
+                    [btn("Quick edit", "pencil", None, self.flow_dialog), btn("Design flow chart", "workflow", "pri", self.flow_open)])
         row = QHBoxLayout()
         row.setSpacing(18)
         # left
@@ -1659,6 +2303,8 @@ class MainWindow(QMainWindow):
             br.addStretch(1)
             v.addLayout(br)
             v.addStretch(1)
+        elif graph:
+            self._wiz_graph_question(v, flow)
         elif steps:
             i = min(W["step"], len(steps) - 1)
             s = steps[i]
@@ -1694,16 +2340,20 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
 
     def wiz_set_issue(self, name):
-        self.wiz.update(issue=name, step=0, answers=[], done=None)
+        self.wiz.update(issue=name, step=0, answers=[], done=None, node=None)
         self.refresh()
 
     def wiz_restart(self):
-        self.wiz.update(step=0, answers=[], done=None)
+        self.wiz.update(step=0, answers=[], done=None, node=None)
         self.refresh()
 
     def wiz_answer(self, val):
         W = self.wiz
-        steps = self.be.load_wizard_flows().get(W["issue"], [])
+        flow = self.be.load_wizard_flows().get(W["issue"], [])
+        if is_graph(flow):
+            self._wiz_graph_answer(flow, val)
+            return
+        steps = flow
         if W["done"] or not steps or W["step"] >= len(steps):
             return
         s = steps[W["step"]]
@@ -1809,7 +2459,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(cr)
         split = QHBoxLayout()
         split.setSpacing(18)
-        lf, lv = card(0, (0, 0, 0, 0))
+        lf, lv = card(0, (0, 0, 0, 0), fill=True)
         self.kb_table = QTableWidget(0, 4)
         self.kb_table.setHorizontalHeaderLabels(["ID", "ARTICLE", "MACHINE", "CATEGORY"])
         self.kb_table.verticalHeader().setVisible(False)
@@ -2099,6 +2749,788 @@ class MainWindow(QMainWindow):
         self.shift.update(y=y, m=m, d=d)
         self.refresh()
 
+    # ═════════════════════════ FLOW-CHART WIZARD ═════════════════════════
+    def _wiz_graph_question(self, v, flow):
+        W = self.wiz
+        nodes = flow["nodes"]
+        cur = W.get("node") if W.get("node") in nodes else flow.get("start")
+        node = nodes.get(cur)
+        if not node:
+            v.addWidget(self.empty("route", "This flow chart has no start node.", "Open the designer to fix it."))
+            return
+        if node["type"] == "outcome":
+            W["done"] = {"title": node["text"] or "Outcome", "text": (node.get("guidance") or "Follow site procedures.") + "\n\nRecord your observations and follow approved procedures."}
+            self.refresh()
+            return
+        v.addWidget(lab(f"QUESTION {len(W['answers']) + 1}", "sect"))
+        trail = QHBoxLayout()
+        trail.setSpacing(6)
+        for j in range(len(W["answers"]) + 1):
+            seg = QFrame()
+            seg.setFixedHeight(6)
+            seg.setStyleSheet(f"background:{T['brand']};border-radius:3px;" if j <= len(W["answers"]) else f"background:{T['line']};border-radius:3px;")
+            trail.addWidget(seg)
+        trail.addStretch(max(1, 6 - len(W["answers"])))
+        v.addLayout(trail)
+        v.addSpacing(10)
+        v.addWidget(lab(node["text"] or "(empty question)", "q", True))
+        if node.get("guidance"):
+            v.addWidget(lab("ⓘ   " + node["guidance"], "guide", True))
+        v.addSpacing(10)
+        ar = QHBoxLayout()
+        y = btn("  Yes", "check", "pri", lambda: self.wiz_answer("YES"))
+        n = btn("  No", "x", None, lambda: self.wiz_answer("NO"))
+        for b in (y, n):
+            b.setMinimumSize(150, 52)
+            b.setStyleSheet("font-size:15px;")
+        ar.addWidget(y)
+        ar.addWidget(n)
+        ar.addStretch(1)
+        v.addLayout(ar)
+        v.addStretch(1)
+
+    def _wiz_graph_answer(self, flow, val):
+        W = self.wiz
+        nodes = flow["nodes"]
+        cur = W.get("node") if W.get("node") in nodes else flow.get("start")
+        node = nodes.get(cur)
+        if W["done"] or not node or node["type"] != "question":
+            return
+        W["answers"].append({"q": node["text"], "v": val})
+        nxt = node.get(val.lower())
+        tail = "\n\nRecord your observations and follow approved procedures."
+        if len(W["answers"]) > 60:
+            W["done"] = {"title": "Loop detected", "text": "This flow chart loops back on itself. Ask an editor to check the connections."}
+        elif nxt in nodes:
+            nn = nodes[nxt]
+            if nn["type"] == "outcome":
+                W["done"] = {"title": nn["text"] or "Outcome", "text": (nn.get("guidance") or "Follow site procedures.") + tail}
+            else:
+                W["node"] = nxt
+        else:
+            W["done"] = {"title": "Checklist complete", "text": "Record observations or escalate as required."}
+        self.refresh()
+
+    def flow_open(self):
+        if not self.need_editor():
+            return
+        self.wiz["mode"] = "design"
+        self.flow_state.update(graph=None, dirty=False)
+        self.refresh()
+
+    def flow_load(self, name):
+        flows = self.be.load_wizard_flows()
+        FS = self.flow_state
+        if name in flows:
+            fl = flows[name]
+            if is_graph(fl):
+                FS.update(name=name, graph=copy.deepcopy(fl), dirty=False)
+            else:
+                FS.update(name=name, graph=legacy_to_graph(fl if isinstance(fl, list) else []), dirty=True)
+        else:
+            FS.update(name=name or "New flow", graph=new_graph(), dirty=True)
+
+    def flow_close(self):
+        if self.flow_state["dirty"] and not self.ask("Unsaved flow", "Leave the designer and discard unsaved flow changes?", "Discard", True):
+            return
+        self.flow_state.update(graph=None, dirty=False)
+        self.wiz["mode"] = "run"
+        self.refresh()
+
+    def flow_save(self):
+        FS = self.flow_state
+        ok, _ = self.run(self.ex.flows.save_graph, FS["name"], FS["graph"], editor=True, ok_msg="Flow chart saved")
+        if ok:
+            FS["dirty"] = False
+            self.wiz.update(issue=FS["name"].strip(), node=None, step=0, answers=[], done=None)
+            self.refresh()
+
+    def flow_new(self):
+        name, ok = QInputDialog.getText(self, "New flow", "Name of the new flow (the symptom):")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in self.be.load_wizard_flows():
+            self.toast("A flow with that name already exists.", True)
+            return
+        if self.flow_state["dirty"] and not self.ask("Unsaved flow", "Discard unsaved changes to the current flow?", "Discard", True):
+            return
+        self.flow_state.update(name=name, graph=new_graph(), dirty=True)
+        self.refresh()
+
+    def flow_delete(self):
+        name = self.flow_state["name"]
+        if name not in self.be.load_wizard_flows():
+            self.toast("This flow has not been saved yet.", True)
+            return
+        if not self.ask("Delete flow", f"Delete the flow “{name}” permanently?", "Delete", True):
+            return
+        ok, _ = self.run(self.ex.flows.delete, name, editor=True, ok_msg="Flow deleted")
+        if ok:
+            self.flow_state.update(graph=None, name=None, dirty=False)
+            self.wiz.update(issue=None, node=None, step=0, answers=[], done=None)
+            self.refresh()
+
+    def flow_switch(self, name):
+        if name == self.flow_state["name"]:
+            return
+        if self.flow_state["dirty"] and not self.ask("Unsaved flow", "Discard unsaved changes to the current flow?", "Discard", True):
+            self.refresh()
+            return
+        self.flow_load(name)
+        self.refresh()
+
+    def build_flow_designer(self):
+        page = self.pages["wizard"]
+        lay = page.reset()
+        FS = self.flow_state
+        flows = self.be.load_wizard_flows()
+        names = list(flows)
+        if FS["graph"] is None:
+            self.flow_load(self.wiz.get("issue") or (names[0] if names else "New flow"))
+        page_header(lay, "Flow chart designer", "Build the troubleshooting path like a process flow chart",
+                    [btn("Back to wizard", "left", None, self.flow_close), btn("Save flow", "save", "pri", self.flow_save)])
+        f, v = card(0, (16, 12, 16, 12))
+        r = QHBoxLayout()
+        r.setSpacing(10)
+        r.addWidget(lab("FLOW", "sect"))
+        cb = QComboBox()
+        shown = list(names)
+        if FS["name"] and FS["name"] not in shown:
+            shown.append(FS["name"])
+        cb.addItems(shown)
+        cb.setCurrentText(FS["name"] or "")
+        cb.setMinimumWidth(260)
+        cb.currentTextChanged.connect(self.flow_switch)
+        r.addWidget(cb)
+        r.addWidget(btn("New flow", "plus", "sm", self.flow_new))
+        r.addWidget(btn("Delete flow", "trash", "dng", self.flow_delete))
+        r.addStretch(1)
+        st = lab("● Unsaved changes" if FS["dirty"] else "✓ Saved")
+        st.setStyleSheet(f"font-weight:600;color:{'#FF9F1C' if FS['dirty'] else '#10B981'};")
+        r.addWidget(st)
+        v.addLayout(r)
+        lay.addWidget(f)
+        self.flow_editor = FlowEditor(self)
+        lay.addWidget(self.flow_editor, 1)
+
+    # ═════════════════════════ TELEMETRY ═════════════════════════
+    def tele_enabled(self):
+        return str(self.settings.value("telemetry_on", True)).lower() in ("true", "1", "yes")
+
+    def telemetry_tick(self):
+        try:
+            self.ex.telemetry.enabled = self.tele_enabled()
+            wrote = self.ex.telemetry.tick(self.be.status_map())
+            if wrote and self.view == "telemetry" and self.tele["day"] == date.today() and QApplication.activeModalWidget() is None:
+                self.refresh()
+        except Exception:
+            pass
+
+    @staticmethod
+    def fmt_dur(sec):
+        sec = int(sec)
+        if sec < 60:
+            return f"{sec}s"
+        m, s = divmod(sec, 60)
+        if m < 60:
+            return f"{m}m {s:02d}s"
+        h, m = divmod(m, 60)
+        return f"{h}h {m:02d}m"
+
+    def tele_move(self, k):
+        from datetime import timedelta
+        self.tele["day"] += timedelta(days=k)
+        self.refresh()
+
+    def tele_today(self):
+        self.tele["day"] = date.today()
+        self.refresh()
+
+    def tele_toggle(self):
+        self.settings.setValue("telemetry_on", not self.tele_enabled())
+        self.refresh()
+
+    def tele_export(self):
+        day = self.tele["day"]
+        p, _ = QFileDialog.getSaveFileName(self, "Export telemetry", f"Telemetry_{day:%Y-%m-%d}.csv", "CSV (*.csv)")
+        if p:
+            self.run(self.ex.telemetry.export_csv, day, p, ok_msg="Telemetry exported")
+
+    def build_telemetry(self):
+        page = self.pages["telemetry"]
+        lay = page.reset()
+        day = self.tele["day"]
+        S = self.ex.telemetry.summary(day)
+        mt = lab(day.strftime("%a %d %b %Y"), None, False, Qt.AlignmentFlag.AlignCenter)
+        mt.setStyleSheet("font-size:15px;font-weight:700;")
+        mt.setMinimumWidth(150)
+        page_header(lay, "Telemetry", "Peak hours and event timeline, built from the SmartVision heartbeats",
+                    [btn("", "left", None, lambda: self.tele_move(-1)), mt, btn("", "right", None, lambda: self.tele_move(1)),
+                     btn("Today", None, None, self.tele_today), btn("Export CSV", "download", "pri", self.tele_export)])
+        pk, qt_, up = S["peak"], S["quiet"], S["uptime_pct"]
+        rng = lambda h: f"{h['hour']:02d}:00–{(h['hour'] + 1) % 24:02d}:00"
+        k = QHBoxLayout()
+        k.setSpacing(18)
+        k.addWidget(self.kpi("activity", T["brand"], T["brand_soft"], "Peak hour", rng(pk) if pk else "—",
+                             f"{pk['run']:.1f} of {pk['n']} machines running" if pk else "No samples logged yet"))
+        k.addWidget(self.kpi("clock", "#94A3B8", T["unk_soft"], "Quietest hour", rng(qt_) if qt_ else "—",
+                             f"{qt_['run']:.1f} machines running on average" if qt_ else "—"))
+        k.addWidget(self.kpi("ok", "#10B981", T["ok_soft"], "Fleet uptime", f"{up:.1f}%" if up is not None else "—", f"{S['samples']} samples logged"))
+        k.addWidget(self.kpi("alert", "#EF4444" if S["stop_events"] else "#10B981", T["bad_soft"] if S["stop_events"] else T["ok_soft"],
+                             "Stop events", S["stop_events"], f"{S['recoveries']} recoveries"))
+        lay.addLayout(k)
+        # chart
+        f, v = card()
+        card_header(v, "Machines running by hour", "Orange = average running · red on top = machines down · white outline = peak hour")
+        v.addWidget(HourChart(S["hours"], pk["hour"] if pk else None))
+        lay.addWidget(f)
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        f, v = card()
+        card_header(v, "Peak hours", "Top three hours by machines running")
+        if not S["top"]:
+            v.addWidget(self.empty("activity", "Nothing logged for this day", "Leave the app open and samples appear here every minute."))
+        for i, h in enumerate(S["top"]):
+            r = QHBoxLayout()
+            n = QLabel(str(i + 1))
+            n.setFixedSize(30, 30)
+            n.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            n.setStyleSheet(f"background:{T['brand'] if i == 0 else T['surface2']};color:{T['on_brand'] if i == 0 else T['ink2']};border-radius:9px;font-weight:700;")
+            r.addWidget(n)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            t = lab(rng(h))
+            t.setStyleSheet("font-weight:700;")
+            col.addWidget(t)
+            col.addWidget(lab(f"{h['run']:.1f} of {h['n']} machines · {h['util']}% utilisation", "faint"))
+            r.addLayout(col, 1)
+            v.addLayout(r)
+        if S["worst_down"]:
+            v.addWidget(lab(f"Most machines down: {rng(S['worst_down'])} ({S['worst_down']['down']:.1f} on average)", "muted", True))
+        if S["busiest_stops"]:
+            v.addWidget(lab(f"Most stop events: {rng(S['busiest_stops'])} ({S['busiest_stops']['stops']})", "muted", True))
+        v.addStretch(1)
+        row.addWidget(f, 1)
+        f, v = card()
+        on = self.tele_enabled()
+        card_header(v, "Logging", "Where the timeline is stored")
+        v.addWidget(lab(("● Logging is ON" if on else "○ Logging is OFF on this PC"), None))
+        v.addWidget(lab("One sample per minute plus every machine state change, while this app is open. If several PCs run the app, only one writes at a time.", "faint", True))
+        p = lab(str(self.ex.telemetry.day_file(day)), "mono", True)
+        p.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        v.addWidget(p)
+        v.addWidget(btn("Turn logging off" if on else "Turn logging on", "power", None, self.tele_toggle))
+        v.addStretch(1)
+        row.addWidget(f, 1)
+        lay.addLayout(row)
+        # timeline
+        f, v = card()
+        tl = S["timeline"]
+        search = QLineEdit()
+        search.setPlaceholderText("Filter timeline…")
+        search.setFixedWidth(240)
+        card_header(v, "Event timeline", f"{len(tl)} state changes on {day:%d %b %Y}", search)
+        if not tl:
+            v.addWidget(self.empty("clock", "No state changes logged", "Stops, recoveries and maintenance flags appear here."))
+        else:
+            names = {m["id"]: m["name"] for m in self.lay["machines"]}
+            t = QTableWidget(len(tl), 4)
+            t.setHorizontalHeaderLabels(["TIME", "MACHINE", "CHANGE", "DURATION"])
+            t.verticalHeader().setVisible(False)
+            t.setShowGrid(False)
+            t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            for i, e in enumerate(tl):
+                vals = [e["t"].strftime("%H:%M:%S"), f"{names.get(e['id'], e['id'])}  ({e['id']})", f"{e['from']}  →  {e['to']}",
+                        ("ongoing · " if e["ongoing"] else "") + self.fmt_dur(e["seconds"])]
+                for c, val in enumerate(vals):
+                    it = QTableWidgetItem(val)
+                    if c == 2:
+                        it.setForeground(QColor(ST.get(e["to"], ST["Unknown"])[0]))
+                    t.setItem(i, c, it)
+                t.setRowHeight(i, 40)
+            t.setMinimumHeight(min(520, 56 + 40 * len(tl)))
+
+            def filt(txt):
+                q = txt.lower()
+                for i in range(t.rowCount()):
+                    t.setRowHidden(i, bool(q) and not any(q in (t.item(i, c).text().lower()) for c in range(4)))
+            search.textChanged.connect(filt)
+            v.addWidget(t)
+        lay.addWidget(f)
+        lay.addStretch(1)
+
+    # ═════════════════════════ TOOLS LAUNCHER ═════════════════════════
+    def build_tools(self):
+        page = self.pages["tools"]
+        lay = page.reset()
+        TS = self.ex.tools
+        data = TS.load()
+        tools = TS.scan(include_hidden=self.tools_state["hidden"])
+        acts = [btn("Rescan", "refresh", None, self.refresh)]
+        if self.is_editor:
+            acts += [btn("Add script", "plus", None, self.tools_add_script), btn("Add folder", "folderplus", "pri", self.tools_add_folder)]
+        page_header(lay, "Tools launcher", "Run your PowerShell tools in one click — point it at any folder of .ps1 scripts", acts)
+        if data["folders"] or data["extra"]:
+            f, v = card(8, (18, 14, 18, 14))
+            v.addWidget(lab("TOOL FOLDERS", "sect"))
+            for fo in data["folders"]:
+                r = QHBoxLayout()
+                ic = QLabel()
+                ic.setPixmap(pix("folder", T["brand"], 18))
+                r.addWidget(ic)
+                n = lab(fo.get("label") or Path(fo["path"]).name)
+                n.setStyleSheet("font-weight:600;")
+                r.addWidget(n)
+                r.addWidget(lab(fo["path"] + ("   (+ sub-folders)" if fo.get("recursive") else ""), "mono"))
+                r.addStretch(1)
+                if not Path(fo["path"]).is_dir():
+                    r.addWidget(lab("folder not found", "faint"))
+                if self.is_editor:
+                    r.addWidget(iconbtn("x", lambda p=fo["path"]: self.tools_remove_folder(p), "gh", "Remove this folder", color=T["ink3"]))
+                v.addLayout(r)
+            if data["extra"]:
+                v.addWidget(lab(f"{len(data['extra'])} individually added script(s)", "faint"))
+            lay.addWidget(f)
+        sf = QLineEdit(self.tools_state["q"])
+        sf.setPlaceholderText("Search tools…")
+        sf.addAction(icon("search", T["ink3"], 17), QLineEdit.ActionPosition.LeadingPosition)
+        sf.setMaximumWidth(420)
+        lay.addWidget(sf)
+        host = QWidget()
+        host.setObjectName("pageinner")
+        self.tools_grid = QGridLayout(host)
+        self.tools_grid.setContentsMargins(0, 0, 0, 0)
+        self.tools_grid.setSpacing(16)
+        for c in range(3):
+            self.tools_grid.setColumnStretch(c, 1)
+        lay.addWidget(host)
+        self._tools_all = tools
+        sf.textChanged.connect(self.tools_filter)
+        self.tools_fill()
+        if not tools:
+            lay.addWidget(self.empty("terminal", "No tools yet", "Unlock the editor, press “Add folder” and pick a folder that contains your .ps1 scripts."))
+        lay.addStretch(1)
+
+    def tools_filter(self, txt):
+        self.tools_state["q"] = txt
+        self.tools_fill()
+
+    def tools_fill(self):
+        clear_layout(self.tools_grid)
+        q = self.tools_state["q"].strip().lower()
+        shown = [t for t in self._tools_all if not q or q in (t["name"] + " " + t["desc"] + " " + t["group"] + " " + t["path"]).lower()]
+        cols = 3 if self.width() > 1500 else 2
+        for i, tool in enumerate(shown):
+            self.tools_grid.addWidget(self.tool_card(tool), i // cols, i % cols, Qt.AlignmentFlag.AlignTop)
+
+    def tool_card(self, tool):
+        f, v = card(8, (18, 16, 18, 16))
+        f.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(bubble("terminal", T["brand"], T["brand_soft"], 42, 21))
+        col = QVBoxLayout()
+        col.setSpacing(1)
+        n = lab(tool["name"], None, True)
+        n.setStyleSheet("font-size:14px;font-weight:700;")
+        col.addWidget(n)
+        col.addWidget(lab(tool["group"], "faint"))
+        top.addLayout(col, 1)
+        v.addLayout(top)
+        d = lab(tool["desc"] or "No description — add one with the pencil button.", "muted", True)
+        v.addWidget(d)
+        badges = QHBoxLayout()
+        for txt, on in (("ADMIN", tool["admin"]), ("KEEPS WINDOW OPEN", tool["keep_open"]), ("HIDDEN", tool["hidden"]), ("FILE MISSING", not tool["exists"])):
+            if on:
+                b = lab(txt, "tag")
+                badges.addWidget(b)
+        badges.addStretch(1)
+        v.addLayout(badges)
+        pl = lab(tool["path"], "mono", True)
+        pl.setStyleSheet(f"color:{T['ink3']};font-size:11px;")
+        v.addWidget(pl)
+        row = QHBoxLayout()
+        go = btn("Launch", "play", "pri", lambda t=tool: self.tools_launch(t))
+        go.setEnabled(tool["exists"])
+        row.addWidget(go)
+        row.addStretch(1)
+        if self.is_editor:
+            row.addWidget(iconbtn("pencil", lambda t=tool: self.tools_edit(t), "gh", "Settings for this tool", color=T["ink3"]))
+        v.addLayout(row)
+        return f
+
+    def tools_launch(self, tool):
+        extra = "\nRuns as administrator." if tool["admin"] else ""
+        if not self.ask("Launch tool", f"Run “{tool['name']}”?\n\n{tool['path']}{extra}", "Launch"):
+            return
+        self.run(self.ex.tools.launch, tool, ok_msg=f"Launched {tool['name']}")
+
+    def tools_add_folder(self):
+        if not self.need_editor():
+            return
+        d = QDialog(self)
+        d.setWindowTitle("Add tools folder")
+        d.setMinimumWidth(560)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab("Add a tools folder", "h3"))
+        v.addWidget(lab("Every .ps1 script inside it becomes a tool you can launch.", "muted", True))
+        path = QLineEdit()
+        path.setPlaceholderText(r"C:\Tools\AVI")
+        br = btn("Browse…", "folder", "sm")
+        pr = QHBoxLayout()
+        pr.addWidget(path, 1)
+        pr.addWidget(br)
+        box = QVBoxLayout()
+        box.addWidget(lab("FOLDER", "faint"))
+        box.addLayout(pr)
+        v.addLayout(box)
+        label = QLineEdit()
+        label.setPlaceholderText("Optional group name, e.g. Vision tools")
+        v.addLayout(field("Group name", label))
+        rec = QCheckBox("Include sub-folders")
+        v.addWidget(rec)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn("Add folder", "check", "pri")
+        row.addWidget(go)
+        v.addLayout(row)
+
+        def browse():
+            p = QFileDialog.getExistingDirectory(self, "Choose the folder that holds your .ps1 tools", path.text() or str(Path.home()))
+            if p:
+                path.setText(p)
+        br.clicked.connect(lambda _=False: browse())
+
+        def submit():
+            ok, _ = self.run(self.ex.tools.add_folder, path.text(), rec.isChecked(), label.text(), editor=True, ok_msg="Folder added")
+            if ok:
+                d.accept()
+                self.refresh()
+        go.clicked.connect(submit)
+        d.exec()
+
+    def tools_add_script(self):
+        if not self.need_editor():
+            return
+        p, _ = QFileDialog.getOpenFileName(self, "Add a PowerShell script", str(Path.home()), "PowerShell scripts (*.ps1)")
+        if p:
+            ok, _ = self.run(self.ex.tools.add_script, p, editor=True, ok_msg="Script added")
+            if ok:
+                self.refresh()
+
+    def tools_remove_folder(self, path):
+        if self.ask("Remove folder", f"Stop listing tools from this folder?\n\n{path}\n\nThe scripts themselves are not deleted.", "Remove", True):
+            ok, _ = self.run(self.ex.tools.remove_folder, path, editor=True, ok_msg="Folder removed")
+            if ok:
+                self.refresh()
+
+    def tools_edit(self, tool):
+        if not self.need_editor():
+            return
+        d = QDialog(self)
+        d.setWindowTitle("Tool settings")
+        d.setMinimumWidth(560)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab("Tool settings", "h3"))
+        v.addWidget(lab(tool["path"], "mono", True))
+        name, desc, args = QLineEdit(tool["name"]), QLineEdit(tool["desc"]), QLineEdit(tool["args"])
+        args.setPlaceholderText("Optional arguments passed to the script, e.g. -Force")
+        v.addLayout(field("Display name", name))
+        v.addLayout(field("Description", desc))
+        v.addLayout(field("Arguments", args))
+        adm, keep, hid = QCheckBox("Run as administrator (Windows will ask for permission)"), QCheckBox("Keep the PowerShell window open after it finishes"), QCheckBox("Hide this tool from the launcher")
+        adm.setChecked(tool["admin"])
+        keep.setChecked(tool["keep_open"])
+        hid.setChecked(tool["hidden"])
+        for c in (adm, keep, hid):
+            v.addWidget(c)
+        row = QHBoxLayout()
+        extra = any(os.path.normcase(x) == tool["key"] for x in map(os.path.normcase, self.ex.tools.load()["extra"]))
+        if extra:
+            rm = btn("Remove from list", "trash", "dng")
+            row.addWidget(rm)
+
+            def remove():
+                ok, _ = self.run(self.ex.tools.remove_script, tool["path"], editor=True, ok_msg="Script removed")
+                if ok:
+                    d.accept()
+                    self.refresh()
+            rm.clicked.connect(remove)
+        row.addStretch(1)
+        row.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn("Save", "check", "pri")
+        row.addWidget(go)
+        v.addLayout(row)
+
+        def submit():
+            ok, _ = self.run(self.ex.tools.set_override, tool["path"], editor=True, ok_msg="Tool saved", name=name.text(), desc=desc.text(),
+                             args=args.text(), admin=adm.isChecked(), keep_open=keep.isChecked(), hidden=hid.isChecked())
+            if ok:
+                d.accept()
+                self.refresh()
+        go.clicked.connect(submit)
+        d.exec()
+
+    # ═════════════════════════ REMOTE DESKTOP FLEET ═════════════════════════
+    def build_remote(self):
+        page = self.pages["remote"]
+        lay = page.reset()
+        data = self.ex.fleet.load()
+        cats = data["categories"]
+        R = self.remote
+        if cats and R["cat"] not in [c["id"] for c in cats]:
+            R["cat"] = cats[0]["id"]
+        acts = [btn("Check all", "refresh", None, self.remote_check_all)]
+        if self.is_editor:
+            acts.append(btn("Add category", "folderplus", "pri", self.remote_add_category))
+        page_header(lay, "Remote fleet", "Group your machines into categories and open Remote Desktop with one click", acts)
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        # categories
+        f, v = card(6, (14, 16, 14, 16))
+        f.setFixedWidth(300)
+        v.addWidget(lab("CATEGORIES", "sect"))
+        if not cats:
+            v.addWidget(lab("No categories yet.", "faint"))
+        for c in cats:
+            on = c["id"] == R["cat"]
+            cf = ClickFrame()
+            cf.setCursor(Qt.CursorShape.PointingHandCursor)
+            cf.setStyleSheet(f"ClickFrame{{border-radius:12px;background:{T['brand_soft'] if on else 'transparent'};}} ClickFrame:hover{{background:{T['brand_soft'] if on else T['surface2']};}}")
+            ch = QHBoxLayout(cf)
+            ch.setContentsMargins(12, 10, 10, 10)
+            ic = QLabel()
+            ic.setPixmap(pix("cat", T["brand"] if on else T["ink3"], 19))
+            ch.addWidget(ic)
+            nm = lab(c["name"])
+            nm.setStyleSheet(f"font-weight:{'700' if on else '500'};color:{T['brand_ink'] if on else T['ink']};")
+            ch.addWidget(nm, 1)
+            cnt = lab(str(len(c["machines"])), "tag")
+            ch.addWidget(cnt)
+            cf.clicked.connect(lambda cid=c["id"]: self.remote_select(cid))
+            v.addWidget(cf)
+        v.addStretch(1)
+        if self.is_editor and R["cat"]:
+            v.addWidget(btn("Rename category", "pencil", "sm", self.remote_rename_category))
+            v.addWidget(btn("Delete category", "trash", "dng", self.remote_delete_category))
+        row.addWidget(f)
+        # machines
+        cat = next((c for c in cats if c["id"] == R["cat"]), None)
+        f, v = card()
+        if not cat:
+            v.addWidget(self.empty("monitor", "No machines yet", "Unlock the editor, add a category (for example “Line 1”), then add its machines."))
+        else:
+            sf = QLineEdit(R["q"])
+            sf.setPlaceholderText("Search this category…")
+            sf.setFixedWidth(240)
+            right = QWidget()
+            rl = QHBoxLayout(right)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(sf)
+            if self.is_editor:
+                rl.addWidget(btn("Add machine", "plus", "pri", self.remote_machine_dialog))
+            card_header(v, cat["name"], f"{len(cat['machines'])} machine(s)", right)
+            host = QWidget()
+            self.remote_box = QVBoxLayout(host)
+            self.remote_box.setContentsMargins(0, 0, 0, 0)
+            self.remote_box.setSpacing(8)
+            v.addWidget(host)
+            self._remote_cat = cat
+            sf.textChanged.connect(self.remote_filter)
+            self.remote_fill()
+            v.addStretch(1)
+        row.addWidget(f, 1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+
+    def remote_select(self, cid):
+        self.remote["cat"] = cid
+        self.refresh()
+
+    def remote_filter(self, txt):
+        self.remote["q"] = txt
+        self.remote_fill()
+
+    def remote_fill(self):
+        if self.view != "remote" or getattr(self, "remote_box", None) is None:
+            return
+        try:
+            clear_layout(self.remote_box)
+        except RuntimeError:
+            return
+        cat = getattr(self, "_remote_cat", None)
+        if not cat:
+            return
+        q = self.remote["q"].strip().lower()
+        ms = [m for m in cat["machines"] if not q or q in (m["name"] + m["host"] + m["user"] + m["note"]).lower()]
+        if not ms:
+            self.remote_box.addWidget(self.empty("monitor", "No machines here", "Add a machine with its IP address and user." if self.is_editor else "Ask an editor to add machines."))
+        for m in ms:
+            r = QFrame()
+            r.setObjectName("cardflat")
+            h = QHBoxLayout(r)
+            h.setContentsMargins(14, 10, 10, 10)
+            h.setSpacing(12)
+            st = self.remote["online"].get(m["id"])
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color:{'#10B981' if st else '#EF4444' if st is False else T['ink3']};font-size:16px;")
+            dot.setToolTip("Reachable on the RDP port" if st else "Not reachable" if st is False else "Not checked yet — press “Check all”")
+            h.addWidget(dot)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            n = lab(m["name"])
+            n.setStyleSheet("font-weight:700;font-size:14px;")
+            col.addWidget(n)
+            if m["note"]:
+                col.addWidget(lab(m["note"], "faint"))
+            h.addLayout(col, 2)
+            h.addWidget(lab(m["host"] + (f":{m['port']}" if m["port"] != 3389 else ""), "mono"), 2)
+            user = (m["domain"] + "\\" if m["domain"] else "") + m["user"]
+            h.addWidget(lab(user or "—", "tag"), 1)
+            go = btn("Connect", "monitor", "pri", lambda mm=m: self.remote_connect(mm))
+            h.addWidget(go)
+            if self.is_editor:
+                h.addWidget(iconbtn("pencil", lambda mm=m: self.remote_machine_dialog(mm), "gh", "Edit", color=T["ink3"]))
+                h.addWidget(iconbtn("trash", lambda mm=m: self.remote_delete_machine(mm), "gh", "Delete", color=T["ink3"]))
+            self.remote_box.addWidget(r)
+
+    def remote_connect(self, m):
+        self.run(self.ex.fleet.connect, m, ok_msg=f"Opening Remote Desktop to {m['name']}")
+
+    def remote_add_category(self):
+        if not self.need_editor():
+            return
+        name, ok = QInputDialog.getText(self, "New category", "Category name (for example Line 1):")
+        if ok and name.strip():
+            ok2, cid = self.run(self.ex.fleet.add_category, name, editor=True, ok_msg="Category added")
+            if ok2:
+                self.remote["cat"] = cid
+                self.refresh()
+
+    def remote_rename_category(self):
+        if not self.need_editor():
+            return
+        cat = getattr(self, "_remote_cat", None)
+        if not cat:
+            return
+        name, ok = QInputDialog.getText(self, "Rename category", "New name:", text=cat["name"])
+        if ok and name.strip():
+            ok2, _ = self.run(self.ex.fleet.rename_category, cat["id"], name, editor=True, ok_msg="Category renamed")
+            if ok2:
+                self.refresh()
+
+    def remote_delete_category(self):
+        cat = getattr(self, "_remote_cat", None)
+        if not cat or not self.need_editor():
+            return
+        if self.ask("Delete category", f"Delete “{cat['name']}” and its {len(cat['machines'])} machine(s)?", "Delete", True):
+            ok, _ = self.run(self.ex.fleet.delete_category, cat["id"], editor=True, ok_msg="Category deleted")
+            if ok:
+                self.remote["cat"] = None
+                self.refresh()
+
+    def remote_delete_machine(self, m):
+        if not self.need_editor():
+            return
+        if self.ask("Delete machine", f"Remove “{m['name']}” from this category?", "Delete", True):
+            ok, _ = self.run(self.ex.fleet.delete_machine, self.remote["cat"], m["id"], editor=True, ok_msg="Machine removed")
+            if ok:
+                self.refresh()
+
+    def remote_machine_dialog(self, m=None):
+        if not self.need_editor() or not self.remote["cat"]:
+            return
+        m = m or {}
+        d = QDialog(self)
+        d.setWindowTitle("Remote machine")
+        d.setMinimumWidth(520)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab("Edit machine" if m else "Add machine", "h3"))
+        v.addWidget(lab("No passwords are stored. Windows asks once and can remember it.", "muted", True))
+        name, host, user, domain, port, note = QLineEdit(m.get("name", "")), QLineEdit(m.get("host", "")), QLineEdit(m.get("user", "")), QLineEdit(m.get("domain", "")), QLineEdit(str(m.get("port", 3389))), QLineEdit(m.get("note", ""))
+        host.setPlaceholderText("192.168.1.21  or  PC-AVI-01")
+        two = QHBoxLayout()
+        two.setSpacing(14)
+        two.addLayout(field("Display name", name))
+        two.addLayout(field("IP address / host", host))
+        v.addLayout(two)
+        two = QHBoxLayout()
+        two.setSpacing(14)
+        two.addLayout(field("User name", user))
+        two.addLayout(field("Domain (optional)", domain))
+        v.addLayout(two)
+        two = QHBoxLayout()
+        two.setSpacing(14)
+        two.addLayout(field("Port", port))
+        two.addLayout(field("Note", note))
+        v.addLayout(two)
+        adm, full = QCheckBox("Connect to the admin (console) session"), QCheckBox("Open full screen")
+        adm.setChecked(bool(m.get("admin")))
+        full.setChecked(bool(m.get("fullscreen")))
+        v.addWidget(adm)
+        v.addWidget(full)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn("Save machine", "check", "pri")
+        row.addWidget(go)
+        v.addLayout(row)
+
+        def submit():
+            rec = dict(id=m.get("id", ""), name=name.text(), host=host.text(), user=user.text(), domain=domain.text(), port=port.text(),
+                       admin=adm.isChecked(), fullscreen=full.isChecked(), note=note.text())
+            ok, _ = self.run(self.ex.fleet.upsert_machine, self.remote["cat"], rec, editor=True, ok_msg="Machine saved")
+            if ok:
+                d.accept()
+                self.refresh()
+        go.clicked.connect(submit)
+        d.exec()
+
+    def remote_check_all(self):
+        cats = self.ex.fleet.load()["categories"]
+        items = [(m["id"], m["host"], m["port"]) for c in cats for m in c["machines"]]
+        if not items:
+            self.toast("No machines to check yet.", True)
+            return
+        self.ping_q = queue.Queue()
+        self.ping_pending = len(items)
+        chunks = [items[i::8] for i in range(8) if items[i::8]]
+
+        def work(chunk):
+            for mid, host, port in chunk:
+                self.ping_q.put((mid, FleetStore.ping(host, port)))
+        for ch in chunks:
+            threading.Thread(target=work, args=(ch,), daemon=True).start()
+        self.ping_timer.start()
+        self.toast(f"Checking {len(items)} machine(s)…")
+
+    def _drain_ping(self):
+        got = 0
+        try:
+            while True:
+                mid, ok = self.ping_q.get_nowait()
+                self.remote["online"][mid] = ok
+                self.ping_pending -= 1
+                got += 1
+        except queue.Empty:
+            pass
+        if got and self.view == "remote":
+            self.remote_fill()
+        if self.ping_pending <= 0:
+            self.ping_timer.stop()
+            online = sum(1 for v in self.remote["online"].values() if v)
+            self.toast(f"Check complete — {online} reachable")
+
     def closeEvent(self, e):
         if (self.be.dirty or self.layout_dirty) and not self.ask("Unsaved edits", "Discard unsaved changes?", "Discard", True):
             e.ignore()
@@ -2107,9 +3539,21 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Zentrek.AVIKnowledgeHub")
+        except Exception:
+            pass
+    try:   # avoids blurry / oddly stretched widgets on 125 % and 150 % Windows scaling
+        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    except Exception:
+        pass
     app = QApplication(sys.argv)
     app.setApplicationName("AVI Knowledge Hub")
+    app.setWindowIcon(app_icon())
     w = MainWindow()
+    w.setWindowIcon(app_icon())
     w.show()
     sys.exit(app.exec())
 
