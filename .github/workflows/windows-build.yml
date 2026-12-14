@@ -24,17 +24,16 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: pip
 
       - name: Install dependencies
         run: python -m pip install -r requirements.txt pyinstaller
 
       - name: Validate source
-        run: python -m py_compile avi_core.py avi_hub_qt.py tests/smoke_ui.py
+        run: python -m py_compile avi_core.py avi_extras.py avi_hub_qt.py tests/smoke_ui.py
 
       - name: Run UI smoke test
-        continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
         run: python tests/smoke_ui.py
@@ -48,7 +47,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build standalone EXE
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AVI_Knowledge_Hub avi_hub_qt.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name AVI_Knowledge_Hub --icon assets/zentrek.ico --add-data "assets;assets" avi_hub_qt.py
 
       - name: Package EXE and required support files
         shell: pwsh
