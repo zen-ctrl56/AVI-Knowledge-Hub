@@ -154,7 +154,7 @@ QToolTip {{ background: {t['ink']}; color: {t['surface']}; border: 0; padding: 6
 QLabel[cls="brand"] {{ color: #FFFFFF; font-size: 16px; font-weight: 700; }}
 QLabel[cls="brandsub"] {{ color: #FF8A2B; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}
 QLabel[cls="navh"] {{ color: #707070; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 14px 12px 6px 12px; }}
-QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 8px 14px; min-height: 20px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
+QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 10px 14px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
 QPushButton#nav:hover {{ background: rgba(255,255,255,0.07); color: #FFFFFF; }}
 QPushButton#nav[active="true"] {{ background: rgba(255,106,0,0.20); color: #FFFFFF; font-weight: 600; border-left: 3px solid #FF6A00; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
 #editorcard {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }}
@@ -267,34 +267,10 @@ def iconbtn(ic, cb, kind="gh", tip=None, small=True, color=None):
     return b
 
 
-class CardLayout(QVBoxLayout):
-    """Vertical layout that keeps content packed at the top: any extra height goes to a hidden spacer,
-    so rows never spread apart when a neighbouring card is taller."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.insertStretch(0, 0)
-
-    def _at(self):
-        return max(self.count() - 1, 0)
-
-    def addWidget(self, w, *a):
-        self.insertWidget(self._at(), w, *a)
-
-    def addLayout(self, l, *a):
-        self.insertLayout(self._at(), l, *a)
-
-    def addStretch(self, n=0):
-        self.insertStretch(self._at(), n)
-
-    def addSpacing(self, n):
-        self.insertSpacing(self._at(), n)
-
-
-def card(spacing=12, margins=(20, 18, 20, 20), flat=False, fill=False):
+def card(spacing=12, margins=(20, 18, 20, 20), flat=False):
     f = QFrame()
     f.setObjectName("cardflat" if flat else "card")
-    lay = QVBoxLayout(f) if fill else CardLayout(f)
+    lay = QVBoxLayout(f)
     lay.setContentsMargins(*margins)
     lay.setSpacing(spacing)
     return f, lay
@@ -390,7 +366,7 @@ class Page(QScrollArea):
         super().__init__()
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
     def reset(self):
         body = QWidget()
@@ -983,7 +959,7 @@ class FlowEditor(QWidget):
         row = QHBoxLayout()
         row.setSpacing(16)
         row.addWidget(self.view, 1)
-        self.insp_card, self.insp = card(10, (20, 18, 20, 18), fill=True)
+        self.insp_card, self.insp = card(10, (20, 18, 20, 18))
         self.insp_card.setFixedWidth(350)
         row.addWidget(self.insp_card)
         root.addLayout(row, 1)
@@ -1739,7 +1715,7 @@ class MainWindow(QMainWindow):
         card_header(v, "Fleet status", "Heartbeat-derived production state", btn("View floor", "right", "gh", lambda: self.go("registry")))
         row = QHBoxLayout()
         row.setSpacing(28)
-        row.addWidget(Donut(counts, len(ms)), 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(Donut(counts, len(ms)))
         leg = QVBoxLayout()
         leg.setSpacing(10)
         for key in ORDER:
@@ -1763,7 +1739,6 @@ class MainWindow(QMainWindow):
             n.setAlignment(Qt.AlignmentFlag.AlignRight)
             r.addWidget(n)
             leg.addLayout(r)
-        leg.addStretch(1)
         row.addLayout(leg, 1)
         v.addLayout(row)
         grid.addWidget(f, 0, 0)
@@ -2031,7 +2006,7 @@ class MainWindow(QMainWindow):
             t.setRowHeight(i, 46)
         t.cellClicked.connect(lambda r, c: self.machine_dialog(rows[r]["id"]))
         t.setMinimumHeight(min(640, 60 + 46 * max(len(rows), 1)))
-        f, v = card(0, (0, 0, 0, 0), fill=True)
+        f, v = card(0, (0, 0, 0, 0))
         v.addWidget(t)
         return f
 
@@ -2459,7 +2434,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(cr)
         split = QHBoxLayout()
         split.setSpacing(18)
-        lf, lv = card(0, (0, 0, 0, 0), fill=True)
+        lf, lv = card(0, (0, 0, 0, 0))
         self.kb_table = QTableWidget(0, 4)
         self.kb_table.setHorizontalHeaderLabels(["ID", "ARTICLE", "MACHINE", "CATEGORY"])
         self.kb_table.verticalHeader().setVisible(False)
