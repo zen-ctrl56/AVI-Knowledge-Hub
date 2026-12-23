@@ -1,0 +1,67 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to attach the zip to a GitHub Release when you push a tag
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller
+
+      - name: Syntax check
+        run: python -m py_compile avi_core.py avi_extras.py avi_users.py avi_scripts.py avi_hub_qt.py
+
+      # Renders every page offscreen (light + dark) so you can SEE the UI from the Actions tab.
+      # Never blocks the build: if it fails you still get the exe, plus the log.
+      - name: UI smoke test + screenshots
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/smoke_ui.py
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
+
+      - name: Build EXE
+        run: pyinstaller --noconsole --onefile --name AVI_Knowledge_Hub --icon assets/zentrek.ico --add-data "assets;assets" avi_hub_qt.py
+
+      - name: Package (exe + Database template)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package\Database | Out-Null
+          Copy-Item dist\AVI_Knowledge_Hub.exe package\
+          Copy-Item Database\AVI_Database_TEMPLATE.csv package\Database\
+          Compress-Archive -Path package\* -DestinationPath AVI_Knowledge_Hub_Windows.zip -Force
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: AVI_Knowledge_Hub_Windows
+          path: AVI_Knowledge_Hub_Windows.zip
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AVI_Knowledge_Hub_Windows.zip
