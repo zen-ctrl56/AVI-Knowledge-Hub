@@ -4,7 +4,7 @@ ZENTREK / AVI Knowledge Hub  -  native desktop edition (PySide6 / Qt)
 No Tkinter, no browser, no web server.  Backend rules live in avi_core.py (unchanged data logic).
 Run:  pip install PySide6   then   python avi_hub_qt.py
 """
-import base64, copy, math, os, queue, sys, threading, uuid
+import base64, copy, html, math, os, queue, secrets, sys, threading, uuid
 from datetime import date, datetime
 from pathlib import Path
 
@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabe
 
 from avi_core import Backend, ApiError, FIELDS, EDITOR_USER, VERSION
 from avi_extras import Extras, FleetStore, auto_layout, new_graph, legacy_to_graph, is_graph
+from avi_users import describe_call
+from avi_scripts import encode as script_encode
 
 # ───────────────────────── icons (24px stroke set, rendered through QtSvg) ─────────────────────────
 ICONS = {
@@ -81,6 +83,9 @@ ICONS = {
 "target": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>',
 "fit": '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
 "wand": '<path d="m15 4 1.5 3L20 8.5 16.5 10 15 13l-1.5-3L10 8.5 13.5 7zM5 14l.8 1.7L7.5 16.5l-1.7.8L5 19l-.8-1.7L2.5 16.5l1.7-.8z"/>',
+"history": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+"users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+"star": '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
 }
 _icon_cache = {}
 
@@ -154,7 +159,7 @@ QToolTip {{ background: {t['ink']}; color: {t['surface']}; border: 0; padding: 6
 QLabel[cls="brand"] {{ color: #FFFFFF; font-size: 16px; font-weight: 700; }}
 QLabel[cls="brandsub"] {{ color: #FF8A2B; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}
 QLabel[cls="navh"] {{ color: #707070; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 14px 12px 6px 12px; }}
-QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 10px 14px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
+QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 8px 14px; min-height: 20px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
 QPushButton#nav:hover {{ background: rgba(255,255,255,0.07); color: #FFFFFF; }}
 QPushButton#nav[active="true"] {{ background: rgba(255,106,0,0.20); color: #FFFFFF; font-weight: 600; border-left: 3px solid #FF6A00; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
 #editorcard {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }}
@@ -241,6 +246,8 @@ def lab(text="", cls=None, wrap=False, align=None):
     l.setTextFormat(Qt.TextFormat.PlainText)
     if align:
         l.setAlignment(align)
+    if cls in ("tag", "pill"):
+        l.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     return l
 
 
@@ -267,10 +274,34 @@ def iconbtn(ic, cb, kind="gh", tip=None, small=True, color=None):
     return b
 
 
-def card(spacing=12, margins=(20, 18, 20, 20), flat=False):
+class CardLayout(QVBoxLayout):
+    """Vertical layout that keeps content packed at the top: any extra height goes to a hidden spacer,
+    so rows never spread apart when a neighbouring card is taller."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.insertStretch(0, 0)
+
+    def _at(self):
+        return max(self.count() - 1, 0)
+
+    def addWidget(self, w, *a):
+        self.insertWidget(self._at(), w, *a)
+
+    def addLayout(self, l, *a):
+        self.insertLayout(self._at(), l, *a)
+
+    def addStretch(self, n=0):
+        self.insertStretch(self._at(), n)
+
+    def addSpacing(self, n):
+        self.insertSpacing(self._at(), n)
+
+
+def card(spacing=12, margins=(20, 18, 20, 20), flat=False, fill=False):
     f = QFrame()
     f.setObjectName("cardflat" if flat else "card")
-    lay = QVBoxLayout(f)
+    lay = QVBoxLayout(f) if fill else CardLayout(f)
     lay.setContentsMargins(*margins)
     lay.setSpacing(spacing)
     return f, lay
@@ -366,7 +397,7 @@ class Page(QScrollArea):
         super().__init__()
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
     def reset(self):
         body = QWidget()
@@ -624,7 +655,7 @@ class FloorView(QGraphicsView):
     def drawBackground(self, p, rect):
         p.fillRect(rect, QColor(T["surface"]))
         p.setPen(QPen(QColor(T["line"]), 2))
-        step = 40
+        step = 40 if rect.width() * rect.height() < 4_000_000 else 160      # never draw tens of thousands of dots
         x0, y0 = int(rect.left() // step) * step, int(rect.top() // step) * step
         pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + step, step) for y in range(y0, int(rect.bottom()) + step, step)]
         p.drawPoints(pts)
@@ -643,9 +674,6 @@ class FloorView(QGraphicsView):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        h = int(max(430, min(840, self.width() * SCENE_H / SCENE_W)))
-        if self.height() != h:
-            self.setFixedHeight(h)
         self.fit()
 
 
@@ -904,7 +932,7 @@ class FlowView(QGraphicsView):
     def drawBackground(self, p, rect):
         p.fillRect(rect, QColor(T["surface"]))
         p.setPen(QPen(QColor(T["line"]), 2))
-        step = 40
+        step = 40 if rect.width() * rect.height() < 4_000_000 else 160      # never draw tens of thousands of dots
         x0, y0 = int(rect.left() // step) * step, int(rect.top() // step) * step
         p.drawPoints([QPointF(x, y) for x in range(x0, int(rect.right()) + step, step) for y in range(y0, int(rect.bottom()) + step, step)])
 
@@ -959,7 +987,7 @@ class FlowEditor(QWidget):
         row = QHBoxLayout()
         row.setSpacing(16)
         row.addWidget(self.view, 1)
-        self.insp_card, self.insp = card(10, (20, 18, 20, 18))
+        self.insp_card, self.insp = card(10, (20, 18, 20, 18), fill=True)
         self.insp_card.setFixedWidth(350)
         row.addWidget(self.insp_card)
         root.addLayout(row, 1)
@@ -1181,7 +1209,8 @@ class FlowEditor(QWidget):
 class MainWindow(QMainWindow):
     NAV = [("dashboard", "Dashboard", "dashboard"), ("registry", "Machine Registry", "cpu"),
            ("wizard", "Troubleshooting", "route"), ("knowledge", "Knowledge Base", "book"), ("shift", "Shift Calendar", "calendar"),
-           ("telemetry", "Telemetry", "activity"), ("tools", "Tools Launcher", "terminal"), ("remote", "Remote Fleet", "monitor")]
+           ("telemetry", "Telemetry", "activity"), ("tools", "Tools Launcher", "terminal"), ("remote", "Remote Fleet", "monitor"),
+           ("scripts", "Script Timeline", "history"), ("users", "Users & Activity", "users")]
 
     def __init__(self):
         super().__init__()
@@ -1209,14 +1238,22 @@ class MainWindow(QMainWindow):
         self._tools_all = []
         self.remote = dict(cat=None, q="", online={})
         self.remote_box = None
+        self.user = None                                     # signed-in user name (None = viewer)
+        self.users_state = dict(month=date.today().replace(day=1))
+        self.sc = dict(q="", starred=False, sid=None, rev=None, mode="prev")
+        self._sc_scripts = []
+        self.scan_q, self.scan_running, self.scan_manual = queue.Queue(), False, False
         self.ping_q, self.ping_pending = queue.Queue(), 0
         today = date.today()
         self.shift = dict(y=today.year if today.year == 2026 else 2026, m=today.month if today.year == 2026 else 11,
                           d=today.day if today.year == 2026 else 20)
         self.toast_frame = None
         self.setWindowTitle("ZENTREK  /  AVI Knowledge Hub")
-        self.resize(1480, 920)
-        self.setMinimumSize(1100, 720)
+        scr = QApplication.primaryScreen().availableGeometry()
+        ww, wh = min(1480, int(scr.width() * 0.94)), min(920, int(scr.height() * 0.90))
+        self.resize(ww, wh)
+        self.move(scr.left() + (scr.width() - ww) // 2, scr.top() + (scr.height() - wh) // 2)
+        self.setMinimumSize(min(1100, scr.width() - 40), min(700, scr.height() - 80))
         self.pages = {}
         self._build_shell()
         self.sync_layout()
@@ -1232,6 +1269,17 @@ class MainWindow(QMainWindow):
         self.ping_timer = QTimer(self)
         self.ping_timer.setInterval(250)
         self.ping_timer.timeout.connect(self._drain_ping)
+        self.scan_poll = QTimer(self)
+        self.scan_poll.setInterval(400)
+        self.scan_poll.timeout.connect(self._scan_poll_tick)
+        self.scan_timer = QTimer(self)
+        self.scan_timer.setInterval(120000)
+        self.scan_timer.timeout.connect(self.scripts_auto_scan)
+        self.scan_timer.start()
+        QTimer.singleShot(8000, self.scripts_auto_scan)
+        self.floor_timer = QTimer(self)
+        self.floor_timer.setSingleShot(True)
+        self.floor_timer.timeout.connect(self._apply_floor_height)
         self.apply_theme()
         self.go("dashboard")
 
@@ -1251,17 +1299,23 @@ class MainWindow(QMainWindow):
     def machine(self, mid):
         return next((m for m in self.lay["machines"] if m["id"] == mid), None)
 
-    def run(self, fn, *a, editor=False, ok_msg=None):
+    def run(self, fn, *a, editor=False, ok_msg=None, audit=None, detail=None, **kw):
+        """Call a backend function. editor=True needs a signed-in user and is written to the activity log;
+        audit=True logs a non-editor action too, audit=False never logs.  Extra keyword args go to `fn`."""
         try:
             if editor:
                 self.be.require_editor(self.token)
-            r = fn(*a)
+            r = fn(*a, **kw)
+            if audit is not False and (editor or audit):
+                act, det = describe_call(fn, a, kw)
+                self.audit(audit if isinstance(audit, str) else act, det if detail is None else detail)
             if ok_msg:
                 self.toast(ok_msg)
             return True, r
         except ApiError as e:
             if e.status == 403:
                 self.token = None
+                self.user = None
             self.toast(e.message, True)
         except Exception as e:  # noqa
             self.toast(str(e), True)
@@ -1417,9 +1471,9 @@ class MainWindow(QMainWindow):
         kb.setIcon(icon("key", "#BDBDBD", 17))
         kb.setFixedSize(32, 32)
         kb.setStyleSheet("background:transparent;border:0;min-height:0;")
-        kb.setToolTip("Change editor password")
+        kb.setToolTip("Users & activity")
         kb.setCursor(Qt.CursorShape.PointingHandCursor)
-        kb.clicked.connect(self.password_dialog)
+        kb.clicked.connect(lambda _=False: self.go("users"))
         eh.addWidget(kb)
         foot.addWidget(ec)
         self.ed_btn = QPushButton()
@@ -1463,9 +1517,9 @@ class MainWindow(QMainWindow):
         self.theme_btn.setFixedSize(38, 38)
         self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.theme_btn.clicked.connect(self.toggle_theme)
-        th.addWidget(self.db_pill)
-        th.addWidget(self.dirty_pill)
-        th.addWidget(self.theme_btn)
+        th.addWidget(self.db_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        th.addWidget(self.dirty_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        th.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         right.addWidget(top)
         self.stack = QStackedWidget()
         for key, _, _ in self.NAV:
@@ -1503,8 +1557,8 @@ class MainWindow(QMainWindow):
         self.avatar.setPixmap(pix("unlock" if ed else "lock", "#FFFFFF" if ed else "#A3A3A3", 19))
         self.avatar.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FF6A00,stop:1 #FFB347);border-radius:10px;" if ed else "background:#262626;border-radius:10px;")
         self.ed_title.setText("Editor mode" if ed else "Viewer mode")
-        self.ed_sub.setText(("Signed in as " + EDITOR_USER) if ed else "Read-only access")
-        self.ed_btn.setText("  " + ("Lock editor" if ed else "Unlock editor"))
+        self.ed_sub.setText(("Signed in as " + (self.user or EDITOR_USER)) if ed else "Read-only access")
+        self.ed_btn.setText("  " + ("Sign out" if ed else "Sign in"))
         self.ed_btn.setIcon(icon("lock" if ed else "unlock", "#BDBDBD", 19))
         self.ed_btn.setIconSize(QSize(19, 19))
         titles = {k: t for k, t, _ in self.NAV}
@@ -1534,7 +1588,7 @@ class MainWindow(QMainWindow):
         self.refresh_chrome()
         {"dashboard": self.build_dashboard, "registry": self.build_registry, "wizard": self.build_wizard,
          "knowledge": self.build_knowledge, "shift": self.build_shift, "telemetry": self.build_telemetry,
-         "tools": self.build_tools, "remote": self.build_remote}[self.view]()
+         "tools": self.build_tools, "remote": self.build_remote, "scripts": self.build_scripts, "users": self.build_users}[self.view]()
 
     def poll_status(self):
         if QApplication.activeModalWidget() is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
@@ -1553,46 +1607,54 @@ class MainWindow(QMainWindow):
     # ═════════════════════════ editor / db actions ═════════════════════════
     def toggle_editor(self):
         if self.is_editor:
+            self.audit("Signed out", "")
             self.be.logout()
             self.token = None
+            self.user = None
             self.floor["edit"] = False
             self.refresh()
-            self.toast("Editor locked")
+            self.toast("Signed out — viewer mode")
         else:
             self.login_dialog()
 
     def login_dialog(self):
         d = QDialog(self)
-        d.setWindowTitle("Editor sign-in")
-        d.setMinimumWidth(420)
+        d.setWindowTitle("Sign in")
+        d.setMinimumWidth(430)
         v = QVBoxLayout(d)
         v.setContentsMargins(26, 24, 26, 22)
         v.setSpacing(14)
-        v.addWidget(lab("Editor sign-in", "h3"))
-        v.addWidget(lab("Unlock editing for records, layout and wizard flows.", "muted", True))
-        u = QLineEdit(EDITOR_USER)
+        v.addWidget(lab("Sign in", "h3"))
+        v.addWidget(lab("Sign in to unlock editing. Everything you change is recorded in the activity log under your name.", "muted", True))
+        u = QLineEdit(str(self.settings.value("last_user", EDITOR_USER)))
         p = QLineEdit()
         p.setEchoMode(QLineEdit.EchoMode.Password)
-        v.addLayout(field("Username", u))
+        v.addLayout(field("User name", u))
         v.addLayout(field("Password", p))
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(btn("Cancel", None, None, d.reject))
-        go = btn("Unlock editor", "unlock", "pri")
+        go = btn("Sign in", "unlock", "pri")
         go.setDefault(True)
         row.addWidget(go)
         v.addLayout(row)
 
         def submit():
             try:
-                self.token = self.be.login(u.text(), p.text())
+                rec = self.ex.users.authenticate(u.text(), p.text())
             except ApiError as e:
                 p.clear()
+                self.ex.activity.log("viewer", "Failed sign-in", u.text()[:40])
                 self.toast(e.message, True)
                 return
+            self.be.editor_token = secrets.token_urlsafe(24)      # same gate the core backend already uses
+            self.token = self.be.editor_token
+            self.user = rec["username"]
+            self.settings.setValue("last_user", self.user)
+            self.audit("Signed in", "")
             d.accept()
             self.refresh()
-            self.toast("Editor unlocked")
+            self.toast(f"Signed in as {self.user}")
         go.clicked.connect(submit)
         p.returnPressed.connect(submit)
         p.setFocus()
@@ -1706,16 +1768,15 @@ class MainWindow(QMainWindow):
         k.addWidget(self.kpi("alert", "#F97316" if att else "#10B981", T["att_soft"] if att else T["ok_soft"], "Need attention", att, "Stopped · attention · maintenance"))
         k.addWidget(self.kpi("book", T["brand"], T["brand_soft"], "Knowledge articles", len(be.rows), "Indexed troubleshooting records" if be.path.exists() else "Database not connected"))
         lay.addLayout(k)
-        grid = QGridLayout()
-        grid.setSpacing(18)
-        grid.setColumnStretch(0, 7)
-        grid.setColumnStretch(1, 5)
+        colL, colR = QVBoxLayout(), QVBoxLayout()      # independent columns: no card waits for its neighbour's height
+        colL.setSpacing(18)
+        colR.setSpacing(18)
         # fleet status
         f, v = card()
         card_header(v, "Fleet status", "Heartbeat-derived production state", btn("View floor", "right", "gh", lambda: self.go("registry")))
         row = QHBoxLayout()
         row.setSpacing(28)
-        row.addWidget(Donut(counts, len(ms)))
+        row.addWidget(Donut(counts, len(ms)), 0, Qt.AlignmentFlag.AlignTop)
         leg = QVBoxLayout()
         leg.setSpacing(10)
         for key in ORDER:
@@ -1739,18 +1800,22 @@ class MainWindow(QMainWindow):
             n.setAlignment(Qt.AlignmentFlag.AlignRight)
             r.addWidget(n)
             leg.addLayout(r)
+        leg.addStretch(1)
         row.addLayout(leg, 1)
         v.addLayout(row)
-        grid.addWidget(f, 0, 0)
+        colL.addWidget(f)
         # pinboard
         f, v = card()
         card_header(v, "Pinboard", "Priority notes for the production team", btn("Pin note", "plus", "pri", lambda: self.note_dialog(None)))
-        if not self.lay["notes"]:
+        notes = self.lay["notes"]
+        MAXN = 4                                  # a fixed number of visible notes keeps the card height predictable
+        if not notes:
             v.addWidget(self.empty("pin", "No active notes", "Pin a production reminder or action item here."))
-        for i, n in enumerate(self.lay["notes"]):
+        for i, n in enumerate(notes[:MAXN]):
             nf = QFrame()
             nf.setObjectName("cardflat")
             nf.setStyleSheet(f"#cardflat{{border-left:3px solid {T['brand']};}}")
+            nf.setToolTip(n.get("body") or n["title"])
             nh = QHBoxLayout(nf)
             nh.setContentsMargins(14, 10, 8, 10)
             col = QVBoxLayout()
@@ -1758,14 +1823,18 @@ class MainWindow(QMainWindow):
             t = lab(n["title"])
             t.setStyleSheet("font-weight:700;")
             col.addWidget(t)
-            if n.get("body"):
-                col.addWidget(lab(n["body"], "muted", True))
+            body = (n.get("body") or "").strip()
+            if len(body) > 110:
+                body = body[:109].rstrip() + "…"
+            if body:
+                col.addWidget(lab(body, "muted", True))
             nh.addLayout(col, 1)
             nh.addWidget(iconbtn("pencil", lambda i=i: self.note_dialog(i), "gh", "Edit", color=T["ink3"]))
             nh.addWidget(iconbtn("trash", lambda i=i: self.note_delete(i), "gh", "Remove", color=T["ink3"]))
             v.addWidget(nf)
-        v.addStretch(1)
-        grid.addWidget(f, 0, 1)
+        if len(notes) > MAXN:
+            v.addWidget(btn(f"View all {len(notes)} notes", "right", "gh", self.notes_dialog))
+        colR.addWidget(f)
         # needs attention
         f, v = card()
         card_header(v, "Needs attention", (f"{att} machine{'s' if att != 1 else ''} require a look" if att else "Everything is running smoothly"))
@@ -1778,13 +1847,13 @@ class MainWindow(QMainWindow):
             reason = (self.status.get(m["id"]) or {}).get("reason", "")
             v.addWidget(row_item(ic, c, T[softk], m["name"], f"{m['id']} · {reason}", chip(s), lambda mid=m["id"]: self.machine_dialog(mid)))
         v.addStretch(1)
-        grid.addWidget(f, 1, 0)
+        colL.addWidget(f)
         # today's shift
         f, v = card()
         card_header(v, "Today’s shift", date.today().strftime("%A, %d %B %Y"))
         v.addWidget(self.shift_cards(be.shift_assignment(date.today())))
         v.addStretch(1)
-        grid.addWidget(f, 1, 1)
+        colR.addWidget(f)
         # recent knowledge
         f, v = card()
         card_header(v, "Recent knowledge", "Latest troubleshooting articles", btn("Open library", "right", "gh", lambda: self.go("knowledge")))
@@ -1794,7 +1863,7 @@ class MainWindow(QMainWindow):
         for i, r in recent:
             v.addWidget(row_item("file", T["brand"], T["brand_soft"], r["title"] or "Untitled", f"{r['machine'] or 'Any machine'} · {r['category'] or 'Uncategorized'}", None, lambda i=i: self.open_article_in_kb(i)))
         v.addStretch(1)
-        grid.addWidget(f, 2, 0)
+        colL.addWidget(f)
         # quick actions
         f, v = card()
         card_header(v, "Quick actions", "Jump straight into your workflow")
@@ -1810,15 +1879,25 @@ class MainWindow(QMainWindow):
         p.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         v.addWidget(p)
         v.addStretch(1)
-        grid.addWidget(f, 2, 1)
-        lay.addLayout(grid)
+        colR.addWidget(f)
+        for col_ in (colL, colR):                  # cards keep their own height
+            for k_ in range(col_.count()):
+                w_ = col_.itemAt(k_).widget()
+                if w_ is not None:
+                    w_.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        colL.addStretch(1)
+        colR.addStretch(1)
+        cols = QHBoxLayout()
+        cols.setSpacing(18)
+        cols.addLayout(colL, 7)
+        cols.addLayout(colR, 5)
+        lay.addLayout(cols)
         lay.addStretch(1)
 
     def empty(self, ic, title, sub, color=None):
         w = QWidget()
         v = QVBoxLayout(w)
-        v.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v.setContentsMargins(0, 22, 0, 22)
+        v.setContentsMargins(0, 14, 0, 14)
         v.setSpacing(6)
         b = bubble(ic, color or T["ink3"], T["surface2"], 56, 26)
         v.addWidget(b, 0, Qt.AlignmentFlag.AlignCenter)
@@ -1956,6 +2035,7 @@ class MainWindow(QMainWindow):
             lay.addWidget(self.machine_table())
         else:
             self.view_floor = FloorView(self)
+            self.view_floor.setFixedHeight(self.floor_height())
             sc = self.view_floor.scene()
             for s in self.lay["shapes"]:
                 sc.addItem(ShapeItem(self, s))
@@ -2006,7 +2086,7 @@ class MainWindow(QMainWindow):
             t.setRowHeight(i, 46)
         t.cellClicked.connect(lambda r, c: self.machine_dialog(rows[r]["id"]))
         t.setMinimumHeight(min(640, 60 + 46 * max(len(rows), 1)))
-        f, v = card(0, (0, 0, 0, 0))
+        f, v = card(0, (0, 0, 0, 0), fill=True)
         v.addWidget(t)
         return f
 
@@ -2434,7 +2514,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(cr)
         split = QHBoxLayout()
         split.setSpacing(18)
-        lf, lv = card(0, (0, 0, 0, 0))
+        lf, lv = card(0, (0, 0, 0, 0), fill=True)
         self.kb_table = QTableWidget(0, 4)
         self.kb_table.setHorizontalHeaderLabels(["ID", "ARTICLE", "MACHINE", "CATEGORY"])
         self.kb_table.verticalHeader().setVisible(False)
@@ -2930,7 +3010,7 @@ class MainWindow(QMainWindow):
         day = self.tele["day"]
         p, _ = QFileDialog.getSaveFileName(self, "Export telemetry", f"Telemetry_{day:%Y-%m-%d}.csv", "CSV (*.csv)")
         if p:
-            self.run(self.ex.telemetry.export_csv, day, p, ok_msg="Telemetry exported")
+            self.run(self.ex.telemetry.export_csv, day, p, ok_msg="Telemetry exported", audit=True)
 
     def build_telemetry(self):
         page = self.pages["telemetry"]
@@ -3115,7 +3195,7 @@ class MainWindow(QMainWindow):
         col.addWidget(lab(tool["group"], "faint"))
         top.addLayout(col, 1)
         v.addLayout(top)
-        d = lab(tool["desc"] or "No description — add one with the pencil button.", "muted", True)
+        d = lab(tool["desc"] or "No comment found at the top of this script.", "muted", True)
         v.addWidget(d)
         badges = QHBoxLayout()
         for txt, on in (("ADMIN", tool["admin"]), ("KEEPS WINDOW OPEN", tool["keep_open"]), ("HIDDEN", tool["hidden"]), ("FILE MISSING", not tool["exists"])):
@@ -3141,7 +3221,7 @@ class MainWindow(QMainWindow):
         extra = "\nRuns as administrator." if tool["admin"] else ""
         if not self.ask("Launch tool", f"Run “{tool['name']}”?\n\n{tool['path']}{extra}", "Launch"):
             return
-        self.run(self.ex.tools.launch, tool, ok_msg=f"Launched {tool['name']}")
+        self.run(self.ex.tools.launch, tool, ok_msg=f"Launched {tool['name']}", audit=True, detail=tool["name"])
 
     def tools_add_folder(self):
         if not self.need_editor():
@@ -3216,10 +3296,10 @@ class MainWindow(QMainWindow):
         v.setSpacing(12)
         v.addWidget(lab("Tool settings", "h3"))
         v.addWidget(lab(tool["path"], "mono", True))
-        name, desc, args = QLineEdit(tool["name"]), QLineEdit(tool["desc"]), QLineEdit(tool["args"])
+        v.addWidget(lab("The description shown on the card is read from the first # comment in the script itself.", "faint", True))
+        name, args = QLineEdit(tool["name"]), QLineEdit(tool["args"])
         args.setPlaceholderText("Optional arguments passed to the script, e.g. -Force")
         v.addLayout(field("Display name", name))
-        v.addLayout(field("Description", desc))
         v.addLayout(field("Arguments", args))
         adm, keep, hid = QCheckBox("Run as administrator (Windows will ask for permission)"), QCheckBox("Keep the PowerShell window open after it finishes"), QCheckBox("Hide this tool from the launcher")
         adm.setChecked(tool["admin"])
@@ -3246,7 +3326,7 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
 
         def submit():
-            ok, _ = self.run(self.ex.tools.set_override, tool["path"], editor=True, ok_msg="Tool saved", name=name.text(), desc=desc.text(),
+            ok, _ = self.run(self.ex.tools.set_override, tool["path"], editor=True, ok_msg="Tool saved", name=name.text(),
                              args=args.text(), admin=adm.isChecked(), keep_open=keep.isChecked(), hidden=hid.isChecked())
             if ok:
                 d.accept()
@@ -3378,7 +3458,7 @@ class MainWindow(QMainWindow):
             self.remote_box.addWidget(r)
 
     def remote_connect(self, m):
-        self.run(self.ex.fleet.connect, m, ok_msg=f"Opening Remote Desktop to {m['name']}")
+        self.run(self.ex.fleet.connect, m, ok_msg=f"Opening Remote Desktop to {m['name']}", audit=True, detail=f"{m['name']} ({m['host']})")
 
     def remote_add_category(self):
         if not self.need_editor():
@@ -3505,6 +3585,697 @@ class MainWindow(QMainWindow):
             self.ping_timer.stop()
             online = sum(1 for v in self.remote["online"].values() if v)
             self.toast(f"Check complete — {online} reachable")
+
+    # ═════════════════════════ USERS & ACTIVITY ═════════════════════════
+    def audit(self, action, detail=""):
+        """Write one line to the activity log as the currently signed-in user."""
+        try:
+            self.ex.activity.log(self.user or "viewer", action, detail)
+        except Exception:
+            pass
+
+    def form_dialog(self, title, sub, fields, ok="Save", ok_icon="check"):
+        """fields: [(key, label, secret?, default)] -> dict of values, or None if cancelled."""
+        d = QDialog(self)
+        d.setWindowTitle(title)
+        d.setMinimumWidth(470)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab(title, "h3"))
+        if sub:
+            v.addWidget(lab(sub, "muted", True))
+        edits = {}
+        for key, label, secret, default in fields:
+            e = QLineEdit(default)
+            if secret:
+                e.setEchoMode(QLineEdit.EchoMode.Password)
+            v.addLayout(field(label, e))
+            edits[key] = e
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn(ok, ok_icon, "pri")
+        go.setDefault(True)
+        row.addWidget(go)
+        v.addLayout(row)
+        out = {}
+
+        def accept():
+            out["vals"] = {k: e.text() for k, e in edits.items()}
+            d.accept()
+        go.clicked.connect(accept)
+        if edits:
+            next(iter(edits.values())).setFocus()
+        d.exec()
+        return out.get("vals")
+
+    def users_move(self, k):
+        m = self.users_state["month"]
+        y, mo = (m.year + (m.month - 1 + k) // 12, (m.month - 1 + k) % 12 + 1)
+        self.users_state["month"] = m.replace(year=y, month=mo, day=1)
+        self.refresh()
+
+    def user_add(self):
+        v = self.form_dialog("Add user", "The owner passkey is required to add a user.",
+                             [("passkey", "Owner passkey", True, ""), ("username", "User name", False, ""), ("name", "Display name", False, ""),
+                              ("pw", "Password (8+ characters)", True, ""), ("pw2", "Confirm password", True, "")], "Add user", "plus")
+        if v:
+            ok, _ = self.run(self.ex.users.add_user, v["passkey"], v["username"], v["name"], v["pw"], v["pw2"], audit=False)
+            if ok:
+                self.audit("User added", v["username"])
+                self.toast("User added")
+                self.refresh()
+
+    def user_reset(self, username):
+        v = self.form_dialog(f"Reset password · {username}", "The owner passkey is required.",
+                             [("passkey", "Owner passkey", True, ""), ("pw", "New password (8+ characters)", True, ""), ("pw2", "Confirm password", True, "")], "Reset password", "key")
+        if v:
+            ok, _ = self.run(self.ex.users.set_password, v["passkey"], username, v["pw"], v["pw2"], audit=False)
+            if ok:
+                self.audit("User password reset", username)
+                self.toast("Password reset")
+
+    def user_toggle(self, u):
+        verb = "Disable" if u["active"] else "Enable"
+        v = self.form_dialog(f"{verb} user · {u['username']}", "The owner passkey is required.", [("passkey", "Owner passkey", True, "")], verb, "power")
+        if v:
+            ok, _ = self.run(self.ex.users.set_active, v["passkey"], u["username"], not u["active"], audit=False)
+            if ok:
+                self.audit("User " + verb.lower() + "d", u["username"])
+                self.toast(f"User {verb.lower()}d")
+                self.refresh()
+
+    def user_remove(self, u):
+        if not self.ask("Remove user", f"Remove “{u['username']}” permanently?", "Remove", True):
+            return
+        v = self.form_dialog(f"Remove user · {u['username']}", "The owner passkey is required.", [("passkey", "Owner passkey", True, "")], "Remove", "trash")
+        if v:
+            ok, _ = self.run(self.ex.users.remove_user, v["passkey"], u["username"], audit=False)
+            if ok:
+                self.audit("User removed", u["username"])
+                self.toast("User removed")
+                self.refresh()
+
+    def user_my_password(self):
+        v = self.form_dialog("Change my password", f"Signed in as {self.user}.",
+                             [("cur", "Current password", True, ""), ("pw", "New password (8+ characters)", True, ""), ("pw2", "Confirm new password", True, "")], "Change password", "key")
+        if v:
+            ok, _ = self.run(self.ex.users.change_own_password, self.user, v["cur"], v["pw"], v["pw2"], audit=False)
+            if ok:
+                self.audit("Changed own password", "")
+                self.toast("Password changed")
+
+    def owner_passkey_dialog(self):
+        v = self.form_dialog("Change owner passkey", "The owner passkey protects user management. Keep it private.",
+                             [("cur", "Current owner passkey", True, ""), ("new", "New owner passkey (6+ characters)", True, ""), ("new2", "Confirm new passkey", True, "")], "Change passkey", "lock")
+        if v:
+            ok, _ = self.run(self.ex.users.change_owner_passkey, v["cur"], v["new"], v["new2"], audit=False)
+            if ok:
+                self.audit("Owner passkey changed", "")
+                self.toast("Owner passkey changed")
+
+    def users_export(self):
+        m = self.users_state["month"]
+        p, _ = QFileDialog.getSaveFileName(self, "Export activity log", f"Activity_{m:%Y-%m}.csv", "CSV (*.csv)")
+        if p:
+            self.run(self.ex.activity.export_csv, m, p, ok_msg="Activity log exported", audit=True)
+
+    def build_users(self):
+        page = self.pages["users"]
+        lay = page.reset()
+        U = self.users_state
+        page_header(lay, "Users & activity", "Who can sign in — and who changed what", [])
+        if not self.is_editor:
+            f, v = card()
+            v.addWidget(self.empty("lock", "Sign in to see users and activity", "The user list and the activity log are only visible to signed-in users."))
+            v.addWidget(btn("Sign in", "unlock", "pri", self.login_dialog), 0, Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(f)
+            lay.addStretch(1)
+            return
+        users = self.ex.users.list_users()
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        f, v = card()
+        f.setFixedWidth(520)
+        card_header(v, "Users", "Adding or changing users needs the owner passkey", btn("Add user", "plus", "pri", self.user_add))
+        for u in users:
+            r = QFrame()
+            r.setObjectName("cardflat")
+            h = QHBoxLayout(r)
+            h.setContentsMargins(12, 10, 8, 10)
+            h.setSpacing(12)
+            av = QLabel((u["name"] or u["username"])[:1].upper())
+            av.setFixedSize(38, 38)
+            av.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            av.setStyleSheet(f"background:{T['brand'] if u['active'] else T['line']};color:{T['on_brand'] if u['active'] else T['ink3']};border-radius:12px;font-weight:700;font-size:15px;")
+            h.addWidget(av)
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            nm = lab(u["name"] or u["username"])
+            nm.setStyleSheet("font-weight:700;")
+            col.addWidget(nm)
+            last = u["last_login"].replace("T", " ")[:16] if u["last_login"] else "never"
+            col.addWidget(lab(f"{u['username']} · last sign-in {last}", "faint"))
+            h.addLayout(col, 1)
+            h.addWidget(lab("Active" if u["active"] else "Disabled", "tag"))
+            h.addWidget(iconbtn("key", lambda uu=u: self.user_reset(uu["username"]), "gh", "Reset password", color=T["ink3"]))
+            h.addWidget(iconbtn("power", lambda uu=u: self.user_toggle(uu), "gh", "Disable / enable", color=T["ink3"]))
+            h.addWidget(iconbtn("trash", lambda uu=u: self.user_remove(uu), "gh", "Remove user", color=T["ink3"]))
+            v.addWidget(r)
+        v.addSpacing(6)
+        v.addWidget(btn("Change my password", "key", None, self.user_my_password))
+        v.addWidget(btn("Change owner passkey", "lock", None, self.owner_passkey_dialog))
+        row.addWidget(f)
+        # activity
+        f, v = card()
+        m = U["month"]
+        mt = lab(m.strftime("%B %Y"), None, False, Qt.AlignmentFlag.AlignCenter)
+        mt.setStyleSheet("font-weight:700;")
+        mt.setMinimumWidth(120)
+        right = QWidget()
+        rl = QHBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(btn("", "left", "sm", lambda: self.users_move(-1)))
+        rl.addWidget(mt)
+        rl.addWidget(btn("", "right", "sm", lambda: self.users_move(1)))
+        rl.addWidget(btn("Export", "download", "sm", self.users_export))
+        events = self.ex.activity.read(m, 1500)
+        card_header(v, "Activity log", f"{len(events)} events · every action is recorded with the signed-in user", right)
+        who = QComboBox()
+        who.addItems(["All users"] + sorted({e.get("user", "") for e in events}))
+        search = QLineEdit()
+        search.setPlaceholderText("Filter activity…")
+        fr = QHBoxLayout()
+        fr.addWidget(search, 1)
+        fr.addWidget(who)
+        v.addLayout(fr)
+        if not events:
+            v.addWidget(self.empty("clock", "No activity logged this month", "Sign-ins, saves and changes appear here."))
+        else:
+            shown = events[:1000]
+            t = QTableWidget(len(shown), 4)
+            t.setHorizontalHeaderLabels(["TIME", "USER", "ACTION", "DETAIL"])
+            t.verticalHeader().setVisible(False)
+            t.setShowGrid(False)
+            t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            hh = t.horizontalHeader()
+            hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+            for i, e in enumerate(shown):
+                try:
+                    ts = datetime.fromisoformat(e.get("t", "")).strftime("%d %b  %H:%M:%S")
+                except ValueError:
+                    ts = e.get("t", "")
+                for c, val in enumerate((ts, e.get("user", ""), e.get("action", ""), e.get("detail", ""))):
+                    t.setItem(i, c, QTableWidgetItem(val))
+                t.setRowHeight(i, 38)
+            t.setMinimumHeight(min(560, 56 + 38 * len(shown)))
+
+            def filt(_=None):
+                q, w = search.text().lower(), who.currentText()
+                for i in range(t.rowCount()):
+                    row_user = t.item(i, 1).text()
+                    txt = " ".join(t.item(i, c).text().lower() for c in range(4))
+                    t.setRowHidden(i, (w != "All users" and row_user != w) or (bool(q) and q not in txt))
+            search.textChanged.connect(filt)
+            who.currentTextChanged.connect(filt)
+            v.addWidget(t)
+        row.addWidget(f, 1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+
+    def notes_dialog(self):
+        d = QDialog(self)
+        d.setWindowTitle("All pinned notes")
+        d.resize(560, 560)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(22, 20, 22, 18)
+        v.addWidget(lab(f"All pinned notes ({len(self.lay['notes'])})", "h3"))
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget()
+        host.setObjectName("pageinner")
+        hv = QVBoxLayout(host)
+        hv.setSpacing(8)
+        for i, n in enumerate(self.lay["notes"]):
+            nf = QFrame()
+            nf.setObjectName("cardflat")
+            nh = QHBoxLayout(nf)
+            col = QVBoxLayout()
+            t = lab(n["title"])
+            t.setStyleSheet("font-weight:700;")
+            col.addWidget(t)
+            if n.get("body"):
+                col.addWidget(lab(n["body"], "muted", True))
+            nh.addLayout(col, 1)
+            nh.addWidget(iconbtn("pencil", lambda i=i: (d.accept(), self.note_dialog(i)), "gh", "Edit", color=T["ink3"]))
+            nh.addWidget(iconbtn("trash", lambda i=i: (d.accept(), self.note_delete(i)), "gh", "Remove", color=T["ink3"]))
+            hv.addWidget(nf)
+        hv.addStretch(1)
+        sa.setWidget(host)
+        v.addWidget(sa, 1)
+        v.addWidget(btn("Close", None, "pri", d.accept), 0, Qt.AlignmentFlag.AlignRight)
+        d.exec()
+
+    # ═════════════════════════ SCRIPT TIMELINE (experimental) ═════════════════════════
+    @staticmethod
+    def _ago(iso):
+        try:
+            sec = (datetime.now() - datetime.fromisoformat(iso)).total_seconds()
+        except ValueError:
+            return iso or "—"
+        if sec < 90:
+            return "just now"
+        if sec < 3600:
+            return f"{int(sec // 60)} min ago"
+        if sec < 86400:
+            return f"{int(sec // 3600)} h ago"
+        return iso.replace("T", " ")[:16]
+
+    def scripts_scan_async(self, manual=False):
+        if self.scan_running:
+            if manual:
+                self.toast("A scan is already running…")
+            return
+        self.scan_running, self.scan_manual = True, manual
+        user = self.user or "system"
+
+        def work():
+            try:
+                res = self.ex.scripts.scan(user)
+            except Exception as exc:  # noqa
+                res = {"error": str(exc)}
+            self.scan_q.put(res)
+        threading.Thread(target=work, daemon=True).start()
+        self.scan_poll.start()
+        if manual:
+            self.toast("Scanning watched folders…")
+
+    def _scan_poll_tick(self):
+        try:
+            res = self.scan_q.get_nowait()
+        except queue.Empty:
+            return
+        self.scan_poll.stop()
+        self.scan_running = False
+        if "error" in res:
+            if self.scan_manual:
+                self.toast(res["error"], True)
+            return
+        changed = res["new"] + res["changed"]
+        if self.scan_manual:
+            self.toast(f"Scan complete — {res['checked']} scripts checked, {res['new']} new, {res['changed']} changed")
+        if (changed or self.scan_manual or res["missing"]) and self.view == "scripts" and QApplication.activeModalWidget() is None:
+            self.refresh()
+
+    def scripts_auto_scan(self):
+        try:
+            st = self.ex.scripts.settings()
+            self.scan_timer.setInterval(max(1, st["minutes"]) * 60000)
+            if st["auto"] and st["folders"]:
+                self.scripts_scan_async(False)
+        except Exception:
+            pass
+
+    def build_scripts(self):
+        page = self.pages["scripts"]
+        lay = page.reset()
+        SC = self.sc
+        TL = self.ex.scripts
+        scripts = TL.list_scripts()
+        st = TL.settings()
+        page_header(lay, "Script timeline", "Version history for your scripts — the newest 10 changes of every watched script are kept",
+                    [btn("Scan now", "refresh", None, lambda: self.scripts_scan_async(True)), btn("Watch folders", "folder", "pri", self.scripts_folders_dialog)])
+        lay.addWidget(lab("⚗  EXPERIMENTAL  ·  Records a revision whenever a watched script changes. Starred revisions are never deleted. "
+                          "Restoring writes the old version back to the script file (the current one is saved first).", "warn", True))
+        total = sum(s["revisions"] for s in scripts)
+        lay.addWidget(lab(f"{len(scripts)} scripts tracked · {total} revisions stored · " +
+                          (f"auto-scan every {st['minutes']} min" if st["auto"] else "auto-scan off") + f" · {len(st['folders'])} watched folder(s)", "faint"))
+        split = QHBoxLayout()
+        split.setSpacing(18)
+        # ── left: scripts ──
+        lf, lv = card(10, (16, 16, 16, 16))
+        lf.setFixedWidth(520)
+        self.sc_search = QLineEdit(SC["q"])
+        self.sc_search.setPlaceholderText("Search scripts…")
+        self.sc_search.addAction(icon("search", T["ink3"], 17), QLineEdit.ActionPosition.LeadingPosition)
+        sb = btn("★  Starred only", None, "chip", self.scripts_toggle_starred_filter)
+        setprop(sb, "on", "true" if SC["starred"] else "false")
+        top = QHBoxLayout()
+        top.addWidget(self.sc_search, 1)
+        top.addWidget(sb)
+        lv.addLayout(top)
+        self.sc_table = QTableWidget(0, 5)
+        self.sc_table.setHorizontalHeaderLabels(["★", "SCRIPT", "REV", "CHANGED", "BY"])
+        self.sc_table.verticalHeader().setVisible(False)
+        self.sc_table.setShowGrid(False)
+        self.sc_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.sc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.sc_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        hh = self.sc_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.sc_table.setColumnWidth(0, 38)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for c in (2, 3, 4):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        self.sc_table.setMinimumHeight(420)
+        lv.addWidget(self.sc_table, 1)
+        split.addWidget(lf)
+        # ── right: detail ──
+        rf, rv = card(10, (20, 18, 20, 18))
+        self.sc_detail = QVBoxLayout()
+        self.sc_detail.setSpacing(10)
+        rv.addLayout(self.sc_detail)
+        split.addWidget(rf, 1)
+        lay.addLayout(split)
+        lay.addStretch(1)
+        self._sc_scripts = scripts
+        self.sc_search.textChanged.connect(self.scripts_on_search)
+        self.sc_table.itemSelectionChanged.connect(self.scripts_on_select)
+        self.sc_table.cellClicked.connect(self.scripts_cell_clicked)
+        self.scripts_fill_list()
+        self.scripts_paint_detail()
+
+    def scripts_toggle_starred_filter(self):
+        self.sc["starred"] = not self.sc["starred"]
+        self.refresh()
+
+    def scripts_on_search(self, txt):
+        self.sc["q"] = txt
+        self.scripts_fill_list()
+
+    def scripts_fill_list(self):
+        SC = self.sc
+        q = SC["q"].strip().lower()
+        rows = [s for s in self._sc_scripts if (not SC["starred"] or s["starred"]) and (not q or q in (s["name"] + " " + s["path"]).lower())]
+        t = self.sc_table
+        t.blockSignals(True)
+        t.setRowCount(len(rows))
+        sel = -1
+        for i, s in enumerate(rows):
+            star = QTableWidgetItem("★" if s["starred"] else "☆")
+            star.setForeground(QColor("#FFB020" if s["starred"] else T["ink3"]))
+            star.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            star.setData(Qt.ItemDataRole.UserRole, s["id"])
+            name = QTableWidgetItem(s["name"] + ("   (missing)" if s["missing"] else ""))
+            f = name.font()
+            f.setBold(True)
+            name.setFont(f)
+            name.setToolTip(s["path"])
+            name.setData(Qt.ItemDataRole.UserRole, s["id"])
+            items = [star, name, QTableWidgetItem(f"r{s['latest']}  ·  {s['revisions']}"), QTableWidgetItem(self._ago(s["last_change"])), QTableWidgetItem(s["last_user"])]
+            for c, it in enumerate(items):
+                it.setData(Qt.ItemDataRole.UserRole, s["id"])
+                t.setItem(i, c, it)
+            t.setRowHeight(i, 40)
+            if s["id"] == SC["sid"]:
+                sel = i
+        if sel >= 0:
+            t.selectRow(sel)
+        t.blockSignals(False)
+        if not rows:
+            pass
+
+    def scripts_on_select(self):
+        items = self.sc_table.selectedItems()
+        sid = items[0].data(Qt.ItemDataRole.UserRole) if items else None
+        if sid != self.sc["sid"]:
+            self.sc.update(sid=sid, rev=None)
+        self.scripts_paint_detail()
+
+    def scripts_cell_clicked(self, r, c):
+        if c != 0:
+            return
+        it = self.sc_table.item(r, 0)
+        sid = it.data(Qt.ItemDataRole.UserRole) if it else None
+        if not sid or not self.need_editor():
+            return
+        cur = next((s for s in self._sc_scripts if s["id"] == sid), None)
+        ok, _ = self.run(self.ex.scripts.star_script, sid, not (cur and cur["starred"]), editor=True)
+        if ok:
+            self.sc["sid"] = sid
+            self.refresh()
+
+    def diff_html(self, text):
+        dark = self.theme == "dark"
+        pal = {"+": ("#0C2A1E", "#7CF0B8") if dark else ("#E3F8EE", "#047857"), "-": ("#34151B", "#FF8A9A") if dark else ("#FDECEC", "#B91C1C"),
+               "@": (T["brand_soft"], T["brand_ink"])}
+        out = []
+        for ln in text.split("\n"):
+            if ln.startswith(("+++", "---")):
+                bg, fg = "transparent", T["ink3"]
+            elif ln[:1] in pal:
+                bg, fg = pal[ln[:1]]
+            else:
+                bg, fg = "transparent", T["ink2"]
+            out.append(f'<div style="background-color:{bg};color:{fg};white-space:pre-wrap;">{html.escape(ln) or "&nbsp;"}</div>')
+        return "<div style='font-family:Consolas,monospace;font-size:12px;'>" + "".join(out) + "</div>"
+
+    def scripts_paint_detail(self):
+        if self.view != "scripts":
+            return
+        clear_layout(self.sc_detail)
+        v, SC, TL = self.sc_detail, self.sc, self.ex.scripts
+        e = next((x for x in self._sc_scripts if x["id"] == SC["sid"]), None)
+        if not e:
+            v.addWidget(self.empty("clock", "Select a script", "Pick a script on the left to see its timeline, compare versions and restore an older one."))
+            return
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        n = lab(("★ " if e["starred"] else "") + e["name"])
+        n.setStyleSheet("font-size:19px;font-weight:700;")
+        col.addWidget(n)
+        p = lab(e["path"], "mono", True)
+        p.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        col.addWidget(p)
+        head.addLayout(col, 1)
+        if e["missing"]:
+            head.addWidget(lab("FILE MISSING", "tag"))
+        head.addWidget(btn("Open file", "file", "sm", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(e["path"]))))
+        if self.is_editor:
+            head.addWidget(btn("Stop tracking", "trash", "dng", lambda: self.scripts_delete(e)))
+        v.addLayout(head)
+        revs = TL.revisions(e["id"])
+        if not revs:
+            v.addWidget(self.empty("clock", "No revisions stored", "Press “Scan now”."))
+            return
+        if SC["rev"] not in [r["n"] for r in revs]:
+            SC["rev"] = revs[0]["n"]
+        v.addWidget(lab(f"TIMELINE · {len(revs)} revisions (newest 10 + starred)", "sect"))
+        t = QTableWidget(len(revs), 6)
+        t.setHorizontalHeaderLabels(["★", "REV", "WHEN", "BY", "CHANGES", "NOTE"])
+        t.verticalHeader().setVisible(False)
+        t.setShowGrid(False)
+        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        hh = t.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        t.setColumnWidth(0, 38)
+        for c in (1, 2, 3, 4):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        sel = 0
+        for i, r in enumerate(revs):
+            vals = ["★" if r["starred"] else "☆", f"r{r['n']}", r["time"].replace("T", " ")[:16], r["user"], f"+{r['added']}  −{r['removed']}", r["note"]]
+            for c, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                it.setData(Qt.ItemDataRole.UserRole, r["n"])
+                if r["starred"]:
+                    it.setBackground(QColor(T["brand_soft"]))
+                if c == 0:
+                    it.setForeground(QColor("#FFB020" if r["starred"] else T["ink3"]))
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if c == 4:
+                    it.setForeground(QColor("#10B981" if r["added"] >= r["removed"] else "#EF4444"))
+                t.setItem(i, c, it)
+            t.setRowHeight(i, 36)
+            if r["n"] == SC["rev"]:
+                sel = i
+        t.setFixedHeight(min(330, 42 + 36 * len(revs)))
+        v.addWidget(t)
+        # actions
+        cur = next(r for r in revs if r["n"] == SC["rev"])
+        acts = QHBoxLayout()
+        acts.addWidget(segment([("prev", "vs previous", "undo"), ("current", "vs file on disk", "file")], SC["mode"], self.scripts_set_mode))
+        acts.addStretch(1)
+        if self.is_editor:
+            acts.addWidget(btn("Unstar" if cur["starred"] else "Star", "ok", "sm", lambda: self.scripts_star_rev(e["id"], cur)))
+            acts.addWidget(btn("Note", "pencil", "sm", lambda: self.scripts_note(e["id"], cur)))
+            acts.addWidget(btn("Restore this version", "undo", "sm", lambda: self.scripts_restore(e, cur)))
+        acts.addWidget(btn("Export…", "download", "sm", lambda: self.scripts_export(e, cur)))
+        v.addLayout(acts)
+        diff = QTextBrowser()
+        diff.setMinimumHeight(300)
+        diff.setStyleSheet(f"QTextBrowser{{background:{T['surface2']};border:1px solid {T['line']};border-radius:12px;padding:8px;}}")
+        try:
+            text = TL.diff(e["id"], cur["n"], SC["mode"])
+            diff.setHtml(self.diff_html(text) if text.strip() else f"<p style='color:{T['ink3']}'>No differences.</p>")
+        except ApiError as exc:
+            diff.setHtml(f"<p style='color:{T['ink3']}'>{html.escape(exc.message)}</p>")
+        v.addWidget(diff, 1)
+
+        def pick():
+            items = t.selectedItems()
+            if items:
+                n_ = items[0].data(Qt.ItemDataRole.UserRole)
+                if n_ != SC["rev"]:
+                    SC["rev"] = n_
+                    QTimer.singleShot(0, self.scripts_paint_detail)
+        t.selectRow(sel)
+        t.itemSelectionChanged.connect(pick)
+
+    def scripts_set_mode(self, mode):
+        self.sc["mode"] = mode
+        QTimer.singleShot(0, self.scripts_paint_detail)
+
+    def scripts_star_rev(self, sid, rev):
+        ok, _ = self.run(self.ex.scripts.star_revision, sid, rev["n"], not rev["starred"], editor=True, ok_msg="Revision starred" if not rev["starred"] else "Star removed")
+        if ok:
+            QTimer.singleShot(0, self.scripts_paint_detail)
+
+    def scripts_note(self, sid, rev):
+        text, ok = QInputDialog.getText(self, "Revision note", f"Note for r{rev['n']}:", text=rev["note"])
+        if ok:
+            r_, _ = self.run(self.ex.scripts.set_note, sid, rev["n"], text, editor=True, ok_msg="Note saved")
+            if r_:
+                QTimer.singleShot(0, self.scripts_paint_detail)
+
+    def scripts_restore(self, e, rev):
+        if not self.ask("Restore version", f"Write r{rev['n']} back to\n{e['path']}?\n\nThe file as it is now is saved as a new revision first, so this can be undone.", "Restore", True):
+            return
+        ok, _ = self.run(self.ex.scripts.restore, e["id"], rev["n"], self.user or "unknown", editor=True, ok_msg=f"Restored r{rev['n']}", detail=f"{e['name']} ← r{rev['n']}")
+        if ok:
+            self.refresh()
+
+    def scripts_export(self, e, rev):
+        try:
+            text, enc, bom, eol = self.ex.scripts.revision_text(e["id"], rev["n"])
+        except ApiError as exc:
+            self.toast(exc.message, True)
+            return
+        stem, suf = Path(e["name"]).stem, Path(e["name"]).suffix
+        p, _ = QFileDialog.getSaveFileName(self, "Export revision", f"{stem}_r{rev['n']}{suf}", f"*{suf};;All files (*)")
+        if p:
+            try:
+                Path(p).write_bytes(script_encode(text, enc, bom, eol))
+                self.toast("Revision exported")
+            except OSError as exc:
+                self.toast(str(exc), True)
+
+    def scripts_delete(self, e):
+        if self.ask("Stop tracking", f"Delete the stored history of “{e['name']}”?\nThe script file itself is not touched. It will be tracked again at the next scan if its folder is still watched.", "Delete history", True):
+            ok, _ = self.run(self.ex.scripts.delete_script, e["id"], editor=True, ok_msg="History deleted", detail=e["name"])
+            if ok:
+                self.sc["sid"] = None
+                self.refresh()
+
+    def scripts_folders_dialog(self):
+        if not self.need_editor():
+            return
+        work = copy.deepcopy(self.ex.scripts.settings())
+        d = QDialog(self)
+        d.setWindowTitle("Watched folders")
+        d.setMinimumWidth(640)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab("Watched folders", "h3"))
+        v.addWidget(lab("Every script with a watched extension in these folders gets a version timeline.", "muted", True))
+        lw = QListWidget()
+        lw.setMinimumHeight(150)
+        v.addWidget(lw)
+
+        def fill():
+            lw.clear()
+            for f in work["folders"]:
+                lw.addItem(QListWidgetItem(f["path"] + ("    (+ sub-folders)" if f["recursive"] else "")))
+        fill()
+        row = QHBoxLayout()
+
+        def add():
+            p = QFileDialog.getExistingDirectory(self, "Folder that holds your scripts", str(Path.home()))
+            if p:
+                work["folders"].append({"path": p, "recursive": self.ask("Sub-folders", "Include sub-folders too?", "Include")})
+                fill()
+
+        def remove():
+            i = lw.currentRow()
+            if 0 <= i < len(work["folders"]):
+                work["folders"].pop(i)
+                fill()
+
+        def imp():
+            have = {os.path.normcase(f["path"]) for f in work["folders"]}
+            for f in self.ex.tools.load()["folders"]:
+                if os.path.normcase(f["path"]) not in have:
+                    work["folders"].append({"path": f["path"], "recursive": bool(f.get("recursive"))})
+            fill()
+        row.addWidget(btn("Add folder", "folderplus", "sm", add))
+        row.addWidget(btn("Remove selected", "trash", "sm", remove))
+        row.addWidget(btn("Import from Tools Launcher", "terminal", "sm", imp))
+        row.addStretch(1)
+        v.addLayout(row)
+        ex = QLineEdit(", ".join(work["extensions"]))
+        v.addLayout(field("File extensions to track (comma separated)", ex))
+        ar = QHBoxLayout()
+        auto = QCheckBox("Scan automatically every")
+        auto.setChecked(work["auto"])
+        mins = QLineEdit(str(work["minutes"]))
+        mins.setFixedWidth(60)
+        ar.addWidget(auto)
+        ar.addWidget(mins)
+        ar.addWidget(lab("minutes"))
+        ar.addStretch(1)
+        v.addLayout(ar)
+        r2 = QHBoxLayout()
+        r2.addStretch(1)
+        r2.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn("Save", "check", "pri")
+        r2.addWidget(go)
+        v.addLayout(r2)
+
+        def submit():
+            try:
+                m = int(mins.text())
+            except ValueError:
+                m = 2
+            work.update(extensions=[x.strip() for x in ex.text().split(",") if x.strip()], auto=auto.isChecked(), minutes=m)
+            ok, _ = self.run(self.ex.scripts.save_settings, work, editor=True, ok_msg="Settings saved")
+            if ok:
+                d.accept()
+                self.scripts_auto_scan()
+                self.scripts_scan_async(True)
+                self.refresh()
+        go.clicked.connect(submit)
+        d.exec()
+
+    def floor_height(self):
+        """Depends on the WINDOW height only (never on the view's own width) so a scrollbar appearing can't start a resize loop."""
+        return int(max(430, min(900, self.height() - 380)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        t = getattr(self, "floor_timer", None)
+        if t is not None and getattr(self, "view", None) == "registry":
+            t.start(120)
+
+    def _apply_floor_height(self):
+        v = getattr(self, "view_floor", None)
+        if v is None or self.view != "registry":
+            return
+        try:
+            h = self.floor_height()
+            if v.height() != h:
+                v.setFixedHeight(h)
+        except RuntimeError:
+            pass
 
     def closeEvent(self, e):
         if (self.be.dirty or self.layout_dirty) and not self.ask("Unsaved edits", "Discard unsaved changes?", "Discard", True):

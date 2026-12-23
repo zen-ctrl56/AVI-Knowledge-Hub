@@ -12,6 +12,8 @@ Native Windows desktop app (Qt / PySide6) — black, orange and white, with a li
 | **Telemetry** | samples machine states every minute, logs a state-change timeline, shows the day's **peak hours** (CSV export) |
 | **Tools Launcher** | point it at folders of `.ps1` scripts and launch them (optional admin / arguments / keep-open) |
 | **Remote Fleet** | categories → machines (IP + user) → one-click Remote Desktop (`mstsc`) |
+| **Script Timeline** *(experimental)* | version history for watched scripts, stored as XML — newest 10 revisions per script, star to keep, diff, restore |
+| **Users & Activity** | user base (sign in with your own name) + activity log of who changed what |
 
 ## Get the .exe (no Python needed)
 1. Push this repo to GitHub.
@@ -23,9 +25,14 @@ The same run uploads **ui-screenshots** (every page, dark + light) so you can pr
 
 ## Data files (all inside `Database/`, all git-ignored except the template)
 `AVI_Database.csv` · `ZENTREK_Floorplan.json` · `Wizard_Flows.json` · `Attachments.json` + `Attachments/` · `Heartbeats/<ID>.json` ·
-`Tools_Launcher.json` · `Remote_Fleet.json` · `Telemetry/YYYY-MM-DD.jsonl` · `ZENTREK_Editor.json`
+`Tools_Launcher.json` · `Remote_Fleet.json` · `Telemetry/YYYY-MM-DD.jsonl` · `Users.json` · `Activity/` · `Script_Timeline/` · `ZENTREK_Editor.json`
 
 Remote Fleet stores **no passwords** — Windows asks once and can remember them.
+
+## Users
+Sign in with your own user name. **Default** (first run): user `ZENTREK` with the existing editor password (`Zentrek` unless you changed it).
+Adding / resetting / disabling / removing users and changing the owner passkey all need the **owner passkey** — default **`1234567890`** — change it in *Users & Activity*.
+Everything a signed-in user changes is written to `Database/Activity/YYYY-MM.jsonl`.
 
 ## Run from source
 ```
@@ -34,4 +41,4 @@ python avi_hub_qt.py
 ```
 
 ## Layout
-`avi_hub_qt.py` interface · `avi_core.py` original data rules (unchanged) · `avi_extras.py` launcher / fleet / telemetry / flow-chart logic · `assets/` Z icon
+`avi_hub_qt.py` interface · `avi_core.py` original data rules (unchanged) · `avi_extras.py` launcher / fleet / telemetry / flow-chart logic · `avi_users.py` user base + activity log · `avi_scripts.py` script timeline · `assets/` Z icon

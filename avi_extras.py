@@ -90,9 +90,10 @@ class ToolsStore:
     def set_override(self, path, **fields):
         d = self.load()
         o = d["overrides"].setdefault(_key(path), {})
-        for k in ("name", "desc", "args"):
+        for k in ("name", "args"):                  # (descriptions are read from the script itself, never edited here)
             if k in fields:
                 o[k] = _clip(fields[k], 400 if k != "name" else 80)
+        o.pop("desc", None)
         for k in ("admin", "keep_open", "hidden"):
             if k in fields:
                 o[k] = bool(fields[k])
@@ -112,7 +113,17 @@ class ToolsStore:
                 for nxt in lines[i + 1:i + 4]:
                     if nxt and not nxt.startswith("."):
                         return _clip(nxt, 200)
-        for l in lines:
+        for i, l in enumerate(lines):
+            if l.startswith("<#"):                       # block comment: first real line inside it
+                first = l[2:].strip()
+                if first and not first.startswith("."):
+                    return _clip(first.rstrip("#>").strip(), 200)
+                for nxt in lines[i + 1:i + 8]:
+                    if nxt.startswith("#>"):
+                        break
+                    if nxt and not nxt.startswith("."):
+                        return _clip(nxt, 200)
+                continue
             if l.startswith("#") and not l.lower().startswith(("#requires", "#region", "#endregion", "#!")):
                 t = l.lstrip("#<> ").strip()
                 if t:
@@ -130,7 +141,7 @@ class ToolsStore:
             seen.add(k)
             o = d["overrides"].get(k, {})
             tool = {"path": str(path), "key": k, "group": group, "name": o.get("name") or Path(path).stem.replace("_", " ").replace("-", " "),
-                    "desc": o.get("desc") if o.get("desc") is not None and "desc" in o else self.describe(path),
+                    "desc": self.describe(path),
                     "args": o.get("args", ""), "admin": bool(o.get("admin", False)), "keep_open": bool(o.get("keep_open", True)),
                     "hidden": bool(o.get("hidden", False)), "exists": Path(path).is_file()}
             if include_hidden or not tool["hidden"]:
@@ -581,4 +592,7 @@ class FlowStore:
 
 class Extras:
     def __init__(self, be):
+        from avi_users import UserStore, ActivityLog
+        from avi_scripts import ScriptTimeline
         self.tools, self.fleet, self.telemetry, self.flows = ToolsStore(be), FleetStore(be), TelemetryStore(be), FlowStore(be)
+        self.users, self.activity, self.scripts = UserStore(be), ActivityLog(be), ScriptTimeline(be)

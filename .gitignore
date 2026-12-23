@@ -1,17 +1,23 @@
-# Local runtime / production data (never commit these)
-Database/AVI_Database.csv
-Database/Heartbeats/
-Database/Attachments/
-Database/ZENTREK_Floorplan.json
-Database/Wizard_Flows.json
-Database/ZENTREK_Editor.json
-
-# Build and Python artifacts
+__pycache__/
 build/
 dist/
 *.spec
-__pycache__/
-*.py[cod]
-.venv/
-venv/
 screenshots/
+# live data stays out of git (only the template is tracked)
+Database/AVI_Database.csv
+Database/*_backup_*
+Database/*.lock
+Database/Heartbeats/
+Database/Attachments/
+Database/Attachments.json
+Database/ZENTREK_Floorplan.json
+Database/Wizard_Flows.json
+Database/ZENTREK_Editor.json
+Database/Telemetry/
+Database/Tools_Launcher.json
+Database/Remote_Fleet.json
+Database/_sample_tools/
+Database/Users.json
+Database/Activity/
+Database/Script_Timeline/
+Database/_sample_scripts/
