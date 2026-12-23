@@ -24,6 +24,25 @@ import avi_hub_qt as H
 
 app = QApplication([])
 w = H.MainWindow()
+
+# Status-source regression checks: Attention is heartbeat-driven; only Maintenance
+# may be manually forced. Existing layouts containing legacy "Attention" are ignored.
+from unittest.mock import patch
+_status_machine = w.be.machines[0]
+_status_mid = _status_machine["id"]
+_status_original = _status_machine.get("status", "")
+try:
+    _status_machine["status"] = "Attention"
+    with patch.object(w.be, "read_heartbeat", return_value={"state": "Running", "attention": False, "reason": "test"}):
+        assert w.be.machine_display_status(_status_mid) == "Running"
+    with patch.object(w.be, "read_heartbeat", return_value={"state": "Running", "attention": True, "reason": "test"}):
+        assert w.be.machine_display_status(_status_mid) == "Attention"
+    _status_machine["status"] = "Maintenance"
+    with patch.object(w.be, "read_heartbeat", return_value={"state": "Running", "attention": False, "reason": "test"}):
+        assert w.be.machine_display_status(_status_mid) == "Maintenance"
+finally:
+    _status_machine["status"] = _status_original
+
 w.resize(1480, 920)
 w.show()
 out = ROOT / "screenshots"

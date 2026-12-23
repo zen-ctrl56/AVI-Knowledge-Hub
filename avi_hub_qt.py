@@ -2077,7 +2077,7 @@ class MainWindow(QMainWindow):
             h = self.status.get(m["id"]) or {}
             n = sum(1 for r in self.be.rows if self.link_match(r, m))
             vals = [f"{m['symbol']}  {m['name']}   ({m['id']})", self.dstat(m["id"]), f"{h.get('state', 'Unknown')} — {h.get('reason', '')}",
-                    m["status"] if m.get("status") in ("Attention", "Maintenance") else "None", str(n)]
+                    m["status"] if m.get("status") == "Maintenance" else "None", str(n)]
             for c, val in enumerate(vals):
                 it = QTableWidgetItem(val)
                 if c == 1:
@@ -2179,14 +2179,14 @@ class MainWindow(QMainWindow):
         v.addWidget(lab(f"ID {mid} — the stable ID stays unchanged to preserve knowledge links.", "muted", True))
         name = QLineEdit(m["name"])
         st = QComboBox()
-        st.addItems(["None", "Attention", "Maintenance"])
-        st.setCurrentText(m.get("status") if m.get("status") in ("Attention", "Maintenance") else "None")
+        st.addItems(["None", "Maintenance"])
+        st.setCurrentText("Maintenance" if m.get("status") == "Maintenance" else "None")
         sym = QComboBox()
         sym.setEditable(True)
         sym.addItems(SYMBOLS)
         sym.setCurrentText(m.get("symbol", "▣"))
         v.addLayout(field("Display name", name))
-        v.addLayout(field("Manual override (attention or maintenance only)", st))
+        v.addLayout(field("Manual override (maintenance only)", st))
         v.addLayout(field("Floor symbol (pick or type your own)", sym))
         row = QHBoxLayout()
         rm = btn("Remove machine", "trash", "dng")
@@ -2202,7 +2202,7 @@ class MainWindow(QMainWindow):
             if not n or not s:
                 self.toast("Name and symbol are required.", True)
                 return
-            m.update(name=n, symbol=s[:4], status="" if st.currentText() == "None" else st.currentText())
+            m.update(name=n, symbol=s[:4], status="Maintenance" if st.currentText() == "Maintenance" else "")
             if self.persist_layout("Machine saved"):
                 d.accept()
                 self.refresh()
@@ -2248,7 +2248,7 @@ class MainWindow(QMainWindow):
         v.addLayout(top)
         info = QHBoxLayout()
         for cap, val, sub in (("SMARTVISION", h.get("state", "Unknown"), h.get("reason", "")),
-                              ("MANUAL OVERRIDE", m["status"] if m.get("status") in ("Attention", "Maintenance") else "None", "Production plan: " + (m.get("status") or "None"))):
+                              ("MANUAL OVERRIDE", m["status"] if m.get("status") == "Maintenance" else "None", "Manual override: Maintenance only")):
             f, fv = card(2, (14, 12, 14, 12), flat=True)
             fv.addWidget(lab(cap, "sect"))
             t = lab(val)
