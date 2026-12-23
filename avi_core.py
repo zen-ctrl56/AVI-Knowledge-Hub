@@ -217,13 +217,15 @@ class Backend:
             running = data.get("smartvision_running")
             if not isinstance(running, bool):
                 raise ValueError("Invalid process state")
-            # Optional signal supplied by the diagnostics-aware heartbeat infrastructure.
-            # Older heartbeat clients remain compatible: a missing flag means no Attention.
-            attention = data.get("attention") is True
+            # New HTTP heartbeat infrastructure reports machine_state directly.
+            # Older clients remain compatible through smartvision_running.
+            machine_state = data.get("machine_state")
+            attention = data.get("attention") is True or machine_state == "Attention"
+            state = machine_state if machine_state in ("Running", "Stopped") else ("Running" if running else "Stopped")
             reason = "Heartbeat " + str(int(age)) + "s ago"
             if attention:
-                reason += " · diagnostic Attention signal"
-            return {"state": "Running" if running else "Stopped", "attention": attention, "reason": reason,
+                reason += " · SmartVision diagnostic Attention"
+            return {"state": state, "attention": attention, "reason": reason,
                     "timestamp": str(data["timestamp_utc"])}
         except (OSError, ValueError, KeyError, TypeError, UnicodeError):
             return {"state": "Unknown", "reason": "No valid recent heartbeat"}
