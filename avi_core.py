@@ -214,7 +214,16 @@ class Backend:
             running = data.get("smartvision_running")
             if not isinstance(running, bool):
                 raise ValueError("Invalid process state")
-            return {"state": "Running" if running else "Stopped", "reason": "Heartbeat " + str(int(age)) + "s ago",
+            # Attention is telemetry-driven: the heartbeat client/receiver may
+            # publish any of these compatible field names. Never infer it from
+            # a manually edited floor-plan status.
+            attention_value = data.get("attention_detected",
+                               data.get("smartvision_attention", data.get("attention", False)))
+            attention = attention_value is True or (isinstance(attention_value, str)
+                         and attention_value.strip().lower() in ("true", "1", "yes", "attention"))
+            return {"state": "Running" if running else "Stopped",
+                    "attention": attention,
+                    "reason": "SmartVision attention detected" if attention else "Heartbeat " + str(int(age)) + "s ago",
                     "timestamp": str(data["timestamp_utc"])}
         except (OSError, ValueError, KeyError, TypeError, UnicodeError):
             return {"state": "Unknown", "reason": "No valid recent heartbeat"}
@@ -225,16 +234,21 @@ class Backend:
     def machine_display_status(self, mid):
         m = self.machine_by_id(mid)
         manual = str(m.get("status", "") if m else "").strip()
-        if manual in ("Attention", "Maintenance"):
-            return manual
-        return self.read_heartbeat(mid)["state"]
+        # Maintenance is the only operator-controlled override.
+        if manual == "Maintenance":
+            return "Maintenance"
+        heartbeat = self.read_heartbeat(mid)
+        if heartbeat.get("attention"):
+            return "Attention"
+        return heartbeat["state"]
 
     def status_map(self):
         out = {}
         for m in self.machines:
             hb = self.read_heartbeat(m.get("id", ""))
             out[m["id"]] = {"display": self.machine_display_status(m["id"]), "state": hb["state"],
-                            "reason": hb["reason"], "timestamp": hb.get("timestamp")}
+                            "attention": bool(hb.get("attention")), "reason": hb["reason"],
+                            "timestamp": hb.get("timestamp")}
         return out
 
     # ── 2026 Flex shift roster ──
