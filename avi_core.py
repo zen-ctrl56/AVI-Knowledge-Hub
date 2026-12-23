@@ -162,8 +162,11 @@ class Backend:
             if not mid or mid in seen or Path(mid).name != mid:
                 raise ApiError(f"Invalid or duplicate machine ID: {mid!r}")
             seen.add(mid)
+            # Only Maintenance is a valid manual override. Legacy saved Attention values
+            # are ignored so Attention can only come from heartbeat diagnostics.
+            manual_status = "Maintenance" if str(m.get("status", "")).strip() == "Maintenance" else ""
             cm.append({"id": mid, "name": str(m.get("name", mid))[:60] or mid,
-                       "status": str(m.get("status", "") or "")[:20], "symbol": str(m.get("symbol", "▣"))[:4] or "▣",
+                       "status": manual_status, "symbol": str(m.get("symbol", "▣"))[:4] or "▣",
                        "x": max(0.0, min(1.0, float(m.get("x", 0.5)))), "y": max(0.0, min(1.0, float(m.get("y", 0.5))))})
         cn = [{"title": str(n.get("title", ""))[:200], "body": str(n.get("body", ""))[:4000]} for n in notes if str(n.get("title", "")).strip()]
         cs = [{"id": str(s.get("id") or uuid.uuid4().hex[:12]), "type": s.get("type") if s.get("type") in ("zone", "label", "wall") else "label",
@@ -214,7 +217,13 @@ class Backend:
             running = data.get("smartvision_running")
             if not isinstance(running, bool):
                 raise ValueError("Invalid process state")
-            return {"state": "Running" if running else "Stopped", "reason": "Heartbeat " + str(int(age)) + "s ago",
+            # Optional signal supplied by the diagnostics-aware heartbeat infrastructure.
+            # Older heartbeat clients remain compatible: a missing flag means no Attention.
+            attention = data.get("attention") is True
+            reason = "Heartbeat " + str(int(age)) + "s ago"
+            if attention:
+                reason += " · diagnostic Attention signal"
+            return {"state": "Running" if running else "Stopped", "attention": attention, "reason": reason,
                     "timestamp": str(data["timestamp_utc"])}
         except (OSError, ValueError, KeyError, TypeError, UnicodeError):
             return {"state": "Unknown", "reason": "No valid recent heartbeat"}
@@ -225,16 +234,23 @@ class Backend:
     def machine_display_status(self, mid):
         m = self.machine_by_id(mid)
         manual = str(m.get("status", "") if m else "").strip()
-        if manual in ("Attention", "Maintenance"):
-            return manual
-        return self.read_heartbeat(mid)["state"]
+        if manual == "Maintenance":
+            return "Maintenance"
+        hb = self.read_heartbeat(mid)
+        if hb.get("attention") is True:
+            return "Attention"
+        return hb["state"]
 
     def status_map(self):
         out = {}
         for m in self.machines:
-            hb = self.read_heartbeat(m.get("id", ""))
-            out[m["id"]] = {"display": self.machine_display_status(m["id"]), "state": hb["state"],
-                            "reason": hb["reason"], "timestamp": hb.get("timestamp")}
+            mid = m.get("id", "")
+            hb = self.read_heartbeat(mid)
+            manual = str(m.get("status", "") or "").strip()
+            display = "Maintenance" if manual == "Maintenance" else (
+                "Attention" if hb.get("attention") is True else hb["state"])
+            out[mid] = {"display": display, "state": hb["state"], "attention": bool(hb.get("attention")),
+                        "reason": hb["reason"], "timestamp": hb.get("timestamp")}
         return out
 
     # ── 2026 Flex shift roster ──
