@@ -42,3 +42,19 @@ python avi_hub_qt.py
 
 ## Layout
 `avi_hub_qt.py` interface · `avi_core.py` original data rules (unchanged) · `avi_extras.py` launcher / fleet / telemetry / flow-chart logic · `avi_users.py` user base + activity log · `avi_scripts.py` script timeline · `assets/` Z icon
+
+
+### Heartbeat status contract
+
+The desktop app reads `Database/Heartbeats/<MACHINE_ID>.json`. Existing clients remain compatible. To enable automatic **Attention**, a diagnostics-aware heartbeat may include the optional boolean field `attention`:
+
+```json
+{
+  "machine_id": "AVI-01",
+  "timestamp_utc": "2026-12-23T00:00:00Z",
+  "smartvision_running": true,
+  "attention": true
+}
+```
+
+`attention: true` displays **Attention** automatically. Manual floor-plan overrides are limited to **Maintenance**; legacy saved manual `Attention` values are ignored. If the optional field is absent or false, the app displays the normal heartbeat state (Running / Stopped / Unknown).
