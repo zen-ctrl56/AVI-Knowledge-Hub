@@ -8,11 +8,13 @@ Kept in its own module so the original data rules in avi_core.py stay untouched.
   TelemetryStore  samples machine states every minute, logs an event timeline, computes the day's peak hours
   FlowStore       flow-chart (graph) troubleshooting flows, stored beside the legacy list flows
 """
-import csv, json, os, re, socket, subprocess, sys, tempfile, uuid
+import csv, json, os, re, shutil, socket, subprocess, sys, tempfile, uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from avi_core import ApiError, atomic_write_json
+
+PS_SCRIPT_SUFFIXES = (".ps1",)
 
 
 def _load_json(path, default):
@@ -74,7 +76,7 @@ class ToolsStore:
 
     def add_script(self, path):
         p = Path(str(path).strip().strip('"'))
-        if p.suffix.lower() != ".ps1" or not p.is_file():
+        if p.suffix.lower() not in PS_SCRIPT_SUFFIXES or not p.is_file():
             raise ApiError("Choose an existing .ps1 file.")
         d = self.load()
         if any(_key(x) == _key(p) for x in d["extra"]):
@@ -178,7 +180,7 @@ class ToolsStore:
         if sys.platform != "win32":
             raise ApiError("PowerShell launching is available on Windows only.")
         p = Path(tool["path"])
-        if p.suffix.lower() != ".ps1" or not p.is_file():
+        if p.suffix.lower() not in PS_SCRIPT_SUFFIXES or not p.is_file():
             raise ApiError(f"Script not found: {p}")
         cmd = self.command_line(tool)
         try:
@@ -227,7 +229,8 @@ class FleetStore:
             if not isinstance(c, dict):
                 continue
             ms = []
-            for m in c.get("machines", []):
+            machines = c.get("machines")
+            for m in machines if isinstance(machines, list) else []:
                 try:
                     ms.append(self.clean_machine(m))
                 except ApiError:
@@ -590,9 +593,469 @@ class FlowStore:
             raise ApiError(f"Wizard save failed: {exc}", 500)
 
 
+# ═════════════════════════════ early warning system (EWS) ═════════════════════════════
+class EwsStore:
+    """Early Warning System: tracks storage over time and runs monitoring scripts.
+
+    Everything is data-driven, so new monitors need no app update:
+      * EWS/Monitors.json          custom monitor definitions (storage paths or .ps1 scripts)
+      * EWS/Scripts/*.ps1          dropped-in scripts are discovered automatically as monitors
+      * EWS/Storage/<id>.jsonl     storage samples over time
+      * EWS/Results.json           latest check result for every monitor
+
+    A monitoring script prints a number (optionally "value=NN" or JSON {"value": 42, "message": "..."})
+    and may declare its own thresholds in header comments:
+      .SYNOPSIS ...        name shown in the UI
+      # EWS-NAME: ...      explicit name
+      # EWS-UNIT: %         unit shown next to the value
+      # EWS-WARN: 80        warning threshold
+      # EWS-CRIT: 90        critical threshold
+      # EWS-DIR: above      "above" (default: high is bad) or "below" (low is bad)
+    """
+    MEASURES = {
+        "disk_free_pct": ("Disk free %", "%", "below", 20, 10),
+        "disk_used_pct": ("Disk used %", "%", "above", 80, 90),
+        "disk_free_gb": ("Disk free GB", "GB", "below", 50, 20),
+        "folder_gb": ("Folder size GB", "GB", "above", 20, 40),
+    }
+    SEVERITY = {"crit": 0, "error": 1, "warn": 2, "unknown": 3, "ok": 4}
+    SCRIPT_META = {"EWS-NAME": "name", "EWS-UNIT": "unit", "EWS-WARN": "warn", "EWS-CRIT": "crit", "EWS-DIR": "direction"}
+
+    def __init__(self, be):
+        self.be = be
+        self._ps1_runner = None          # tests can inject a fake runner(cmd, **kw) -> CompletedProcess
+
+    def root(self):
+        return self.be.path.parent / "EWS"
+
+    def monitors_file(self):
+        return self.root() / "Monitors.json"
+
+    def scripts_dir(self):
+        return self.root() / "Scripts"
+
+    def storage_dir(self):
+        return self.root() / "Storage"
+
+    def results_file(self):
+        return self.root() / "Results.json"
+
+    @staticmethod
+    def _slug(v, fallback="monitor"):
+        s = re.sub(r"[^a-z0-9]+", "-", str(v).strip().lower()).strip("-")
+        return s[:60] or fallback
+
+    @staticmethod
+    def _num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    def _saved(self):
+        d = _load_json(self.monitors_file(), {})
+        items = d.get("monitors") if isinstance(d, dict) else None
+        out = []
+        for m in items or []:
+            if isinstance(m, dict):
+                try:
+                    c = self._clean(m)
+                except ApiError:
+                    continue
+                c["id"] = str(m.get("id") or ("m-" + self._slug(c["name"])))
+                out.append(c)
+        return out
+
+    def _save(self, monitors):
+        try:
+            atomic_write_json(self.monitors_file(), {"monitors": monitors})
+        except OSError as exc:
+            raise ApiError(f"Could not save EWS monitors: {exc}", 500)
+
+    def _clean(self, m, existing=None):
+        kind = "ps1" if str(m.get("kind", "")).lower() in ("ps1", "script", "powershell") else "storage"
+        name = _clip(m.get("name", ""), 80)
+        if not name:
+            raise ApiError("Give the monitor a name.")
+        out = {"kind": kind, "name": name, "enabled": bool(m.get("enabled", True)), "note": _clip(m.get("note", ""), 300)}
+        if kind == "storage":
+            path = _clip(m.get("path", ""), 400)
+            if not path:
+                raise ApiError("Choose the folder or drive path to watch.")
+            measure = str(m.get("measure", "disk_free_pct"))
+            if measure not in self.MEASURES:
+                measure = "disk_free_pct"
+            label, unit, direction, warn, crit = self.MEASURES[measure]
+            out.update(path=path, measure=measure, unit=unit, direction=direction)
+            for k, default in (("warn", warn), ("crit", crit)):
+                v = self._num(m.get(k))
+                out[k] = default if v is None else v
+        else:
+            script = _clip(m.get("script", ""), 400)
+            if not script:
+                raise ApiError("Choose the .ps1 script to run.")
+            out.update(script=script, unit=_clip(m.get("unit", ""), 12),
+                       direction="below" if str(m.get("direction", "")).lower() == "below" else "above",
+                       warn=self._num(m.get("warn")), crit=self._num(m.get("crit")))
+        return out
+
+    def _meta_from_script(self, path):
+        """Read the EWS-* header comments of a .ps1 script."""
+        meta = {"name": "", "unit": "", "warn": None, "crit": None, "direction": "above", "note": ""}
+        try:
+            with open(path, "rb") as f:
+                txt = f.read(8192).decode("utf-8-sig", errors="replace")
+        except OSError:
+            return meta
+        lines = [l.strip() for l in txt.splitlines()]
+        inserted = False
+        for i, l in enumerate(lines):
+            if not inserted and l.upper().startswith(".SYNOPSIS"):
+                for nxt in lines[i + 1:i + 5]:
+                    if nxt and not nxt.startswith("."):
+                        meta["note"] = _clip(nxt, 200)
+                        break
+                inserted = True
+            if l.startswith("#") and "EWS-" in l.upper():
+                body = l.lstrip("#").strip()
+                key, _, val = body.partition(":")
+                field = self.SCRIPT_META.get(key.strip().upper())
+                if not field:
+                    continue
+                val = val.strip()
+                if field in ("warn", "crit"):
+                    meta[field] = self._num(val)
+                elif field == "direction":
+                    meta[field] = "below" if val.lower() == "below" else "above"
+                else:
+                    meta[field] = _clip(val, 200 if field == "note" else 80)
+        if not meta["note"]:
+            for l in lines:
+                if l.startswith("#") and not l.startswith("#!") and "EWS-" not in l.upper():
+                    first = l.lstrip("#").strip()
+                    if first and not first.startswith("."):
+                        meta["note"] = _clip(first, 200)
+                        break
+        return meta
+
+    def _discovered(self, saved_ids):
+        """Every .ps1 in EWS/Scripts that is not already a saved monitor becomes a monitor automatically."""
+        out = []
+        d = self.scripts_dir()
+        if not d.is_dir():
+            return out
+        for p in sorted(d.glob("*.ps1")):
+            mid = "script-" + self._slug(p.stem, "script")
+            if mid in saved_ids:
+                continue
+            meta = self._meta_from_script(p)
+            out.append({"id": mid, "kind": "ps1", "name": meta["name"] or p.stem.replace("_", " "),
+                        "script": str(p), "unit": meta["unit"] or "", "direction": meta["direction"],
+                        "warn": meta["warn"], "crit": meta["crit"], "enabled": True, "note": meta["note"] or p.name,
+                        "discovered": True})
+        return out
+
+    def monitors(self):
+        """All monitors: saved definitions first (with stable ids), then auto-discovered scripts."""
+        saved = self._saved()
+        seen = set()
+        out = []
+        for m in saved:
+            mid = m.get("id") or "m-" + self._slug(m["name"])
+            base, n = mid, 2
+            while mid in seen:
+                mid, n = f"{base}-{n}", n + 1
+            seen.add(mid)
+            m = dict(m, id=mid, discovered=False)
+            out.append(m)
+        out.extend(self._discovered(seen))
+        return out
+
+    def get_monitor(self, mid):
+        for m in self.monitors():
+            if m["id"] == mid:
+                return m
+        return None
+
+    def add_monitor(self, fields):
+        saved = self._saved()
+        m = self._clean(fields)
+        existing = {("m-" + self._slug(x["name"])) for x in saved}
+        base = "m-" + self._slug(m["name"])
+        mid, n = base, 2
+        while mid in existing or self.get_monitor(mid) is not None:
+            mid, n = f"{base}-{n}", n + 1
+        m["id"] = mid
+        saved.append(m)
+        self._save(saved)
+        return mid
+
+    def update_monitor(self, mid, fields):
+        saved = self._saved()
+        idx = next((i for i, x in enumerate(saved) if (x.get("id") or ("m-" + self._slug(x["name"]))) == mid), None)
+        if idx is None:
+            raise ApiError("Built-in script monitors are edited by changing their .ps1 header comments.", 404)
+        cur = dict(saved[idx], id=mid)
+        cur.update(fields)
+        clean = self._clean(cur)
+        clean["id"] = mid
+        saved[idx] = clean
+        self._save(saved)
+
+    def remove_monitor(self, mid):
+        saved = self._saved()
+        keep = [x for x in saved if (x.get("id") or ("m-" + self._slug(x["name"]))) != mid]
+        if len(keep) == len(saved):
+            raise ApiError("This monitor comes from a script in EWS/Scripts — delete the .ps1 file to remove it.", 404)
+        self._save(keep)
+
+    def add_script(self, src):
+        p = Path(str(src).strip().strip('"'))
+        if p.suffix.lower() not in PS_SCRIPT_SUFFIXES or not p.is_file():
+            raise ApiError("Choose an existing .ps1 file.")
+        d = self.scripts_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            dest = d / re.sub(r"[^A-Za-z0-9_.-]+", "_", p.name)
+            if dest.exists():
+                dest = d / f"{p.stem}_{datetime.now():%H%M%S}{p.suffix}"
+            shutil.copyfile(p, dest)
+        except OSError as exc:
+            raise ApiError(f"Could not copy the script: {exc}", 500)
+        return str(dest)
+
+    def create_script(self, name, synopsis=""):
+        """Write a ready-to-edit monitoring script template into EWS/Scripts; no app update needed."""
+        clean = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name).strip()).strip("_")
+        if not clean:
+            raise ApiError("Give the new script a name.")
+        if not clean.lower().endswith(".ps1"):
+            clean += ".ps1"
+        d = self.scripts_dir()
+        dest = d / clean
+        if dest.exists():
+            raise ApiError("A script with that name already exists.")
+        text = ("<#\n.SYNOPSIS\n" + (_clip(synopsis, 200) or "Custom EWS monitor") + "\n#>\n"
+                "# EWS-NAME: " + (clean[:-4].replace("_", " ")) + "\n"
+                "# EWS-UNIT: %\n# EWS-WARN: 80\n# EWS-CRIT: 90\n# EWS-DIR: above\n"
+                "# Print the measured value (a number, value=N or JSON {\"value\": N, \"message\": \"...\"}).\n"
+                "$value = 0\nWrite-Output \"value=$value\"\n")
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            raise ApiError(f"Could not create the script: {exc}", 500)
+        return str(dest)
+
+    # ── storage tracking ──
+    def measure_storage(self, monitor):
+        raw = str(monitor.get("path", "")).strip()
+        if not raw:
+            raise ApiError("Storage monitor has no path.")
+        p = Path(raw)
+        target = p if p.exists() else p.parent
+        if not target.exists():
+            raise ApiError(f"Path not found: {raw}")
+        measure = monitor.get("measure", "disk_free_pct")
+        if measure == "folder_gb":
+            total = 0
+            for root, _, files in os.walk(target):
+                for fn in files:
+                    try:
+                        total += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+            return round(total / (1024 ** 3), 3)
+        use = shutil.disk_usage(str(target))
+        if measure == "disk_free_pct":
+            return round(use.free / use.total * 100, 1) if use.total else 0.0
+        if measure == "disk_used_pct":
+            return round(use.used / use.total * 100, 1) if use.total else 0.0
+        return round(use.free / (1024 ** 3), 1)
+
+    def history(self, mid, limit=60):
+        f = self.storage_dir() / f"{self._slug(mid, 'monitor')}.jsonl"
+        rows = []
+        try:
+            with open(f, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        r = json.loads(line)
+                        rows.append({"t": r["t"], "v": float(r["v"])})
+                    except (ValueError, KeyError, TypeError):
+                        continue
+        except OSError:
+            pass
+        return rows[-limit:]
+
+    def _log_sample(self, mid, value, now=None):
+        now = now or datetime.now()
+        f = self.storage_dir() / f"{self._slug(mid, 'monitor')}.jsonl"
+        try:
+            self.storage_dir().mkdir(parents=True, exist_ok=True)
+            rows = self.history(mid, limit=100000)
+            if len(rows) > 2000:
+                cut = rows[-1500:]
+                with open(f, "w", encoding="utf-8") as fh:
+                    for r in cut:
+                        fh.write(json.dumps(r) + "\n")
+            with open(f, "a", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps({"t": now.isoformat(timespec="seconds"), "v": value}) + "\n")
+        except OSError:
+            pass
+
+    @staticmethod
+    def evaluate(value, warn, crit, direction="above"):
+        if value is None:
+            return "unknown"
+        w, c = EwsStore._num(warn), EwsStore._num(crit)
+        if direction == "below":
+            if c is not None and value <= c:
+                return "crit"
+            if w is not None and value <= w:
+                return "warn"
+        else:
+            if c is not None and value >= c:
+                return "crit"
+            if w is not None and value >= w:
+                return "warn"
+        return "ok"
+
+    # ── monitoring scripts ──
+    @staticmethod
+    def parse_output(text, monitor):
+        out = {"value": None, "state": "", "message": ""}
+        txt = (text or "").strip()
+        for line in reversed(txt.splitlines()):
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    d = json.loads(line)
+                    if isinstance(d, dict):
+                        out["value"] = EwsStore._num(d.get("value"))
+                        st = str(d.get("status") or d.get("state") or "").lower()
+                        if st in ("ok", "warn", "warning", "crit", "critical", "error", "unknown"):
+                            out["state"] = {"warning": "warn", "critical": "crit"}.get(st, st)
+                        out["message"] = _clip(d.get("message", ""), 300)
+                        return out
+                except ValueError:
+                    pass
+            m = re.search(r"value\s*[=:]\s*(-?\d+(?:\.\d+)?)", line, re.I)
+            if m:
+                out["value"] = float(m.group(1))
+                rest = line[m.end():].strip(" ,;-—")
+                out["message"] = _clip(rest, 300)
+                return out
+        m = re.search(r"-?\d+(?:\.\d+)?", txt)
+        if m:
+            out["value"] = float(m.group(0))
+            return out
+        if txt:
+            out["message"] = _clip(txt.splitlines()[-1], 300)
+        return out
+
+    def _ps_exe(self):
+        names = ("powershell.exe", "pwsh.exe", "powershell", "pwsh") if os.name == "nt" else ("pwsh",)
+        for n in names:
+            exe = shutil.which(n)
+            if exe:
+                return exe
+        return None
+
+    def run_ps1(self, monitor, timeout=30):
+        raw = str(monitor.get("script", "")).strip()
+        p = Path(raw)
+        if not p.is_absolute():
+            p = self.scripts_dir() / p
+        if not p.is_file():
+            return {"state": "error", "value": None, "message": f"Script not found: {p.name}"}
+        exe = self._ps_exe()
+        if exe is None and self._ps1_runner is None:
+            return {"state": "unknown", "value": None, "message": "PowerShell is not installed on this computer"}
+        cmd = [exe or "pwsh", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(p)]
+        try:
+            runner = self._ps1_runner or subprocess.run
+            res = runner(cmd, capture_output=True, text=True, timeout=timeout)
+            text = (getattr(res, "stdout", "") or "")
+            if getattr(res, "returncode", 0) not in (0, None):
+                err = _clip((getattr(res, "stderr", "") or text).strip().splitlines()[-1] if (getattr(res, "stderr", "") or text).strip() else "Script failed", 300)
+                return {"state": "error", "value": None, "message": err}
+        except subprocess.TimeoutExpired:
+            return {"state": "error", "value": None, "message": f"Script timed out after {timeout}s"}
+        except OSError as exc:
+            return {"state": "unknown", "value": None, "message": f"Could not start PowerShell: {exc}"}
+        parsed = self.parse_output(text, monitor)
+        state = parsed["state"] or self.evaluate(parsed["value"], monitor.get("warn"), monitor.get("crit"), monitor.get("direction", "above"))
+        return {"state": state, "value": parsed["value"], "message": parsed["message"]}
+
+    def run_monitor(self, mid, now=None, log_storage=True):
+        m = self.get_monitor(mid)
+        if m is None:
+            raise ApiError("Monitor not found.", 404)
+        now = now or datetime.now()
+        if m["kind"] == "storage":
+            try:
+                value = self.measure_storage(m)
+                state = self.evaluate(value, m.get("warn"), m.get("crit"), m.get("direction", "above"))
+                msg = f"{self.MEASURES.get(m.get('measure'), ('',))[0]} · warn {m.get('warn')} / crit {m.get('crit')}"
+                if log_storage:
+                    self._log_sample(mid, value, now)
+            except ApiError as exc:
+                value, state, msg = None, "error", exc.message
+        else:
+            r = self.run_ps1(m)
+            value, state, msg = r["value"], r["state"], r["message"]
+        return {"id": mid, "name": m["name"], "kind": m["kind"], "state": state, "value": value,
+                "unit": m.get("unit", ""), "message": msg, "at": now.isoformat(timespec="seconds"),
+                "warn": m.get("warn"), "crit": m.get("crit"), "direction": m.get("direction", "above")}
+
+    def check_all(self, now=None, only_enabled=True):
+        results = {}
+        for m in self.monitors():
+            if only_enabled and not m.get("enabled", True):
+                continue
+            try:
+                results[m["id"]] = self.run_monitor(m["id"], now=now)
+            except ApiError as exc:
+                results[m["id"]] = {"id": m["id"], "name": m["name"], "kind": m["kind"], "state": "error",
+                                    "value": None, "unit": m.get("unit", ""), "message": exc.message,
+                                    "at": (now or datetime.now()).isoformat(timespec="seconds"),
+                                    "warn": m.get("warn"), "crit": m.get("crit"), "direction": m.get("direction", "above")}
+        try:
+            atomic_write_json(self.results_file(), results)
+        except OSError:
+            pass
+        return self.sorted_results(results)
+
+    def last_results(self):
+        d = _load_json(self.results_file(), {})
+        return d if isinstance(d, dict) else {}
+
+    def sorted_results(self, results=None):
+        results = self.last_results() if results is None else results
+        rows = [r for r in results.values() if isinstance(r, dict)]
+        rows.sort(key=lambda r: (self.SEVERITY.get(r.get("state"), 9), str(r.get("name") or "")))
+        return rows
+
+    @staticmethod
+    def format_value(result):
+        v = result.get("value")
+        if v is None:
+            return "—"
+        unit = result.get("unit") or ""
+        try:
+            num = float(v)
+        except (TypeError, ValueError):
+            return f"{v}{unit}"
+        if unit == "GB":
+            return f"{num:.1f} GB"
+        return f"{num:g}{unit}"
+
+
 class Extras:
     def __init__(self, be):
         from avi_users import UserStore, ActivityLog
         from avi_scripts import ScriptTimeline
         self.tools, self.fleet, self.telemetry, self.flows = ToolsStore(be), FleetStore(be), TelemetryStore(be), FlowStore(be)
         self.users, self.activity, self.scripts = UserStore(be), ActivityLog(be), ScriptTimeline(be)
+        self.ews = EwsStore(be)

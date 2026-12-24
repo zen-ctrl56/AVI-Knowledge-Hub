@@ -252,10 +252,12 @@ class Backend:
                             "timestamp": hb.get("timestamp")}
         return out
 
-    # ── 2026 Flex shift roster ──
+    # ── Flex shift roster ──
+    ROSTER_START = date(2026, 1, 1)
+
     @staticmethod
     def shift_assignment(day):
-        if day.year != 2026:
+        if day < Backend.ROSTER_START:
             return None
         if day.weekday() == 6:
             return ["RD", "RD", "RD"]

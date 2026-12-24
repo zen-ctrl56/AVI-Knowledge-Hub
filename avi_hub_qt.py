@@ -1,24 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-ZENTREK / AVI Knowledge Hub  -  native desktop edition (PySide6 / Qt)
+Sentryx / AVI Knowledge Hub  -  native desktop edition (PySide6 / Qt)
 No Tkinter, no browser, no web server.  Backend rules live in avi_core.py (unchanged data logic).
 Run:  pip install PySide6   then   python avi_hub_qt.py
 """
 import base64, copy, html, math, os, queue, secrets, sys, threading, uuid
+import html
 from datetime import date, datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QPointF, QUrl, QByteArray, QSettings, Signal
-from PySide6.QtGui import (QIcon, QPixmap, QPainter, QColor, QPen, QBrush, QFont, QDesktopServices,
-                           QShortcut, QKeySequence, QPainterPath, QLinearGradient, QPolygonF, QGuiApplication)
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QPointF, QUrl, QByteArray, QSettings, Signal, QEvent
+from PySide6.QtGui import (QIcon, QPixmap, QPainter, QColor, QPen, QBrush, QFont, QFontMetrics, QDesktopServices,
+                           QShortcut, QKeySequence, QPainterPath, QLinearGradient, QRadialGradient, QPolygonF,
+                           QGuiApplication)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
                                QHBoxLayout, QGridLayout, QScrollArea, QLineEdit, QTextEdit, QComboBox, QDialog,
                                QMessageBox, QFileDialog, QTableWidget, QTableWidgetItem, QHeaderView,
-                               QAbstractItemView, QStackedWidget, QTextBrowser, QListWidget, QListWidgetItem,
+                               QAbstractItemView, QAbstractButton, QStackedWidget, QTextBrowser, QListWidget, QListWidgetItem,
                                QGraphicsView, QGraphicsScene, QGraphicsItem, QInputDialog, QSizePolicy,
                                QProgressBar, QSplitter, QCheckBox, QToolTip, QGraphicsPathItem, QGraphicsPolygonItem,
-                               QGraphicsEllipseItem)
+                               QGraphicsEllipseItem, QToolButton, QMenu, QPlainTextEdit)
 
 from avi_core import Backend, ApiError, FIELDS, EDITOR_USER, VERSION
 from avi_extras import Extras, FleetStore, auto_layout, new_graph, legacy_to_graph, is_graph
@@ -86,6 +88,13 @@ ICONS = {
 "history": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
 "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
 "star": '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+"command": '<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
+"copy": '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+"keyboard": '<rect x="2" y="6" width="20" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
+"handover": '<path d="M4 7h13M14 4l3 3-3 3M20 17H7M10 14l-3 3 3 3"/>',
+"shield": '<path d="M12 3 4.5 6v5.5c0 4.5 3.2 7.6 7.5 9.5 4.3-1.9 7.5-5 7.5-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+"disk": '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h5M11 16.5h5"/>',
+"spark": '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
 }
 _icon_cache = {}
 
@@ -120,28 +129,58 @@ def asset_path(name):
 
 
 def app_icon():
-    p = asset_path("zentrek.png")
+    p = asset_path("sentryx.png")
     return QIcon(str(p)) if p else QIcon()
 
 
 # ───────────────────────── themes ─────────────────────────
 THEMES = {
-    # "dark" = NOIR: pure black, neon-orange accent, white text   (default)
-    "dark": dict(bg="#050505", surface="#0F0F0F", surface2="#171717", line="#2A2A2A", line2="#1C1C1C",
-                 ink="#FAFAFA", ink2="#B5B5B5", ink3="#737373", brand="#FF6A00", brand2="#FF9A3D",
-                 brand_soft="#2B1707", brand_ink="#FFB46B", ok_soft="#0C2A22", bad_soft="#34151B",
-                 att_soft="#33200F", maint_soft="#332B0A", unk_soft="#1F1F1F", side1="#000000", side2="#0C0C0C",
-                 on_brand="#0A0A0A"),
-    # "light" = PAPER: white surfaces, black sidebar, orange accent
-    "light": dict(bg="#F4F4F3", surface="#FFFFFF", surface2="#FAFAF9", line="#E6E4E2", line2="#F0EEEC",
-                  ink="#0A0A0A", ink2="#52525B", ink3="#A1A1AA", brand="#F26000", brand2="#FF8A2B",
-                  brand_soft="#FFF0E3", brand_ink="#A64000", ok_soft="#E6F8F1", bad_soft="#FDECEC",
-                  att_soft="#FFF1E6", maint_soft="#FEF4DC", unk_soft="#EEEDEB", side1="#000000", side2="#0C0C0C",
-                  on_brand="#0A0A0A"),
+    # "dark" = GLASS LEDGER: obsidian frosted sheet, one mint accent, neon only at the live edge
+    "dark": dict(bg="#0B0E12", surface="#12171D", surface2="#181F27", line="#2A3541", line2="#1B242D",
+                 ink="#E8EDF4", ink2="#A9B6C4", ink3="#7F8F9F", brand="#4FE3C1", brand2="#2BB89B",
+                 brand_soft="#10312C", brand_ink="#8BF2DB", ok_soft="#103029", bad_soft="#361B21",
+                 att_soft="#392B15", maint_soft="#322E14", unk_soft="#1A232D", side1="#090C11", side2="#070A0E",
+                 on_brand="#04201A", warn_ink="#F3C664",
+                 bg_grad1="#0E1D1D", bg_grad2="#0B0E12", bg_grad3="#0D1519", glass="rgba(255,255,255,0.038)",
+                 glass2="rgba(255,255,255,0.065)", glass_border="rgba(255,255,255,0.08)",
+                 glass_border2="rgba(255,255,255,0.055)", btn_bg="rgba(255,255,255,0.055)",
+                 btn_hover="rgba(255,255,255,0.095)", input_bg="rgba(255,255,255,0.045)",
+                 topbar_bg="rgba(11,14,18,0.80)", dialog_bg="#11161C", sidebar_line="rgba(79,227,193,0.16)",
+                 nav_active="rgba(79,227,193,0.12)", nav_hover="rgba(255,255,255,0.055)",
+                 side_ink="#ABB8C8", side_muted="#7F8EA1", side_accent="#4FE3C1", side_active="rgba(255,255,255,0.10)",
+                 side_on_accent="#04201A", side_hover="rgba(255,255,255,0.065)", side_badge="#F6BE62",
+                 side_badge_bg="rgba(246,190,98,0.16)", side_kbd_bg="rgba(255,255,255,0.075)",
+                 side_search_bg="rgba(255,255,255,0.055)", side_line="rgba(255,255,255,0.07)",
+                 corner="#4FE3C1", corner_glow="#384FE3C1", glow_a="#244FE3C1", glow_b="#1A2BB89B",
+                 st_run="#5CE6B9", st_stop="#FF8A8A", st_unk="#A9B9C9", st_att="#F6BE62", st_maint="#EBD86B"),
+    # "light" = PEARL: white frosted sheet, deep rail, forest-mint accent
+    "light": dict(bg="#EEF2F3", surface="#FFFFFF", surface2="#F5F8F8", line="#D5DEE2", line2="#E6ECEE",
+                  ink="#0B1518", ink2="#40525B", ink3="#64747C", brand="#0B7F69", brand2="#086B59",
+                  brand_soft="#DDF2ED", brand_ink="#075D4F", ok_soft="#E2F5EE", bad_soft="#FBE9EB",
+                  att_soft="#FEF1E1", maint_soft="#F7F0D6", unk_soft="#E9EEF1", side1="#0A0E13", side2="#070A0E",
+                  on_brand="#FFFFFF", warn_ink="#875200",
+                  bg_grad1="#F8FBFA", bg_grad2="#EEF2F3", bg_grad3="#E6F0EF", glass="rgba(255,255,255,0.70)",
+                  glass2="rgba(255,255,255,0.88)", glass_border="rgba(11,21,24,0.10)",
+                  glass_border2="rgba(11,21,24,0.06)", btn_bg="rgba(255,255,255,0.78)", btn_hover="#FFFFFF",
+                  input_bg="rgba(255,255,255,0.82)", topbar_bg="rgba(248,251,251,0.82)", dialog_bg="#FFFFFF",
+                  sidebar_line="rgba(79,227,193,0.16)", nav_active="rgba(79,227,193,0.14)",
+                  nav_hover="rgba(255,255,255,0.06)",
+                  side_ink="#ABB8C8", side_muted="#7F8EA1", side_accent="#4FE3C1", side_active="rgba(255,255,255,0.10)",
+                  side_on_accent="#04201A", side_hover="rgba(255,255,255,0.065)", side_badge="#F6BE62",
+                  side_badge_bg="rgba(246,190,98,0.16)", side_kbd_bg="rgba(255,255,255,0.075)",
+                  side_search_bg="rgba(255,255,255,0.055)", side_line="rgba(255,255,255,0.07)",
+                  corner="#0B7F69", corner_glow="#330B7F69",
+                  glow_a="#1F2BB89B", glow_b="#1467A99A",
+                  st_run="#087A5C", st_stop="#B4232C", st_unk="#465966", st_att="#8A4D00", st_maint="#756200"),
 }
-ST = {"Running": ("#10B981", "play", "ok_soft"), "Stopped": ("#EF4444", "power", "bad_soft"),
-      "Unknown": ("#94A3B8", "help", "unk_soft"), "Attention": ("#FF9F1C", "alert", "att_soft"),
-      "Maintenance": ("#FACC15", "wrench", "maint_soft")}
+ST = {"Running": ("#2FC295", "play", "ok_soft"), "Stopped": ("#EF5B5B", "power", "bad_soft"),
+      "Unknown": ("#8FA1B3", "help", "unk_soft"), "Attention": ("#F2A93B", "alert", "att_soft"),
+      "Maintenance": ("#E5CB55", "wrench", "maint_soft")}
+STATUS_TOKENS = {"Running": "st_run", "Stopped": "st_stop", "Unknown": "st_unk", "Attention": "st_att", "Maintenance": "st_maint"}
+
+
+def status_ink(status):
+    return T[STATUS_TOKENS.get(status, "st_unk")]
 ORDER = ["Running", "Stopped", "Unknown", "Attention", "Maintenance"]
 SYMBOLS = ["▣", "◆", "●", "▲", "■", "⬢", "✚", "⚙", "▤", "◉"]
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -151,84 +190,330 @@ T = dict(THEMES["dark"])
 def build_qss(t):
     return f"""
 * {{ font-family: "Segoe UI Variable Text","Segoe UI","Inter","Helvetica Neue",sans-serif; font-size: 13px; color: {t['ink']}; }}
-QMainWindow, QWidget#root, QWidget#pagebody, QScrollArea {{ background: {t['bg']}; border: 0; }}
-QDialog {{ background: {t['surface']}; }}
+QMainWindow {{ background: {t['bg']}; }}
+QWidget#root {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {t['bg_grad1']}, stop:0.46 {t['bg_grad2']}, stop:1 {t['bg_grad3']}); }}
+QScrollArea {{ background: transparent; border: 0; }}
+QScrollArea > QWidget > QWidget, QWidget#pagebody, QWidget#pageinner {{ background: transparent; }}
+QDialog {{ background: {t['dialog_bg']}; }}
 QToolTip {{ background: {t['ink']}; color: {t['surface']}; border: 0; padding: 6px 8px; }}
-#sidebar {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {t['side1']}, stop:1 {t['side2']}); }}
-#sidebar QLabel {{ color: #D6D6D6; background: transparent; }}
-QLabel[cls="brand"] {{ color: #FFFFFF; font-size: 16px; font-weight: 700; }}
-QLabel[cls="brandsub"] {{ color: #FF8A2B; font-size: 10px; font-weight: 600; letter-spacing: 1px; }}
-QLabel[cls="navh"] {{ color: #707070; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 14px 12px 6px 12px; }}
-QPushButton#nav {{ color: #BDBDBD; text-align: left; padding: 8px 14px; min-height: 20px; border: 0; border-radius: 10px; background: transparent; font-weight: 500; }}
-QPushButton#nav:hover {{ background: rgba(255,255,255,0.07); color: #FFFFFF; }}
-QPushButton#nav[active="true"] {{ background: rgba(255,106,0,0.20); color: #FFFFFF; font-weight: 600; border-left: 3px solid #FF6A00; border-top-left-radius: 2px; border-bottom-left-radius: 2px; }}
-#editorcard {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }}
-#editorcard QLabel[cls="edt"] {{ color: #FFFFFF; font-weight: 600; }}
-#editorcard QLabel[cls="eds"] {{ color: #8C8C8C; font-size: 11px; }}
-#topbar {{ background: {t['surface']}; border-bottom: 1px solid {t['line']}; }}
-QLabel[cls="crumbs"] {{ color: {t['ink3']}; font-size: 11px; }}
-QLabel[cls="crumbt"] {{ font-size: 18px; font-weight: 700; }}
-#card {{ background: {t['surface']}; border: 1px solid {t['line']}; border-radius: 16px; }}
-#cardflat {{ background: {t['surface2']}; border: 1px solid {t['line2']}; border-radius: 12px; }}
+#rail {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {t['side1']}, stop:1 {t['side2']}); border-right: 1px solid {t['sidebar_line']}; }}
+#rail QLabel, #sidecontent {{ background: transparent; }}
+QLabel#brandmark {{ background: {t['side_accent']}; border-radius: 11px; }}
+QLabel[cls="brand"] {{ color: #FFFFFF; font-size: 13px; font-weight: 800; letter-spacing: 1.1px; }}
+QLabel[cls="brandsub"] {{ color: {t['side_muted']}; font-size: 9px; font-weight: 700; letter-spacing: 1.5px; }}
+QLabel[cls="sidesect"] {{ color: {t['side_muted']}; font-size: 10.5px; font-weight: 600; padding: 0 10px; }}
+QLabel[cls="sideempty"] {{ color: {t['side_muted']}; font-size: 12px; padding: 14px 10px; }}
+QFrame#sidesearchbox {{ background: {t['side_search_bg']}; border: 1px solid {t['side_line']}; border-radius: 11px; }}
+QFrame#sidesearchbox[focused="true"] {{ border: 1px solid {t['side_accent']}; }}
+QLineEdit#sidesearch {{ background: transparent; border: 0; border-radius: 0; padding: 7px 2px; color: #FFFFFF; font-size: 12.5px; }}
+QLineEdit#sidesearch:focus {{ background: transparent; border: 0; }}
+QLabel[cls="sidekbd"] {{ color: {t['side_muted']}; background: {t['side_kbd_bg']}; border-radius: 6px; padding: 3px 6px; font-size: 10px; font-weight: 600; }}
+QToolButton#sidecollapse {{ border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 0; }}
+QToolButton#sidecollapse:hover {{ background: {t['side_hover']}; }}
+QToolButton#sidecollapse:focus {{ border: 1px solid {t['side_accent']}; }}
+QFrame#sidefootsep {{ background: {t['side_line']}; border: 0; }}
+QScrollArea#sidescroll {{ background: transparent; border: 0; }}
+QScrollArea#sidescroll QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px 0; }}
+QScrollArea#sidescroll QScrollBar::handle:vertical {{ background: {t['side_line']}; border-radius: 3px; min-height: 28px; }}
+QScrollArea#sidescroll QScrollBar::add-line:vertical, QScrollArea#sidescroll QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollArea#sidescroll QScrollBar::add-page:vertical, QScrollArea#sidescroll QScrollBar::sub-page:vertical {{ background: transparent; }}
+#editorcard {{ background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09); border-radius: 13px; }}
+#editorcard:hover {{ background: rgba(255,255,255,0.075); border-color: rgba(255,255,255,0.13); }}
+#editorcard QLabel[cls="edt"] {{ color: #FFFFFF; font-weight: 600; font-size: 12px; }}
+#editorcard QLabel[cls="eds"] {{ color: {t['side_muted']}; font-size: 10.5px; }}
+#topbar {{ background: {t['topbar_bg']}; border-bottom: 1px solid {t['glass_border']}; }}
+QLabel[cls="crumbs"] {{ color: {t['brand']}; font-size: 9.5px; font-weight: 700; letter-spacing: 1.8px; }}
+QLabel[cls="crumbt"] {{ font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }}
+QLabel[cls="clock"] {{ color: {t['ink3']}; font-family: Consolas,"Cascadia Mono",monospace; font-size: 12px; font-weight: 600; }}
+QPushButton#dbpill {{ border: 1px solid {t['glass_border']}; border-radius: 16px; background: transparent; min-height: 32px; padding: 0 14px; font-size: 11.5px; font-weight: 600; }}
+QPushButton#dbpill:hover {{ background: {t['btn_hover']}; border-color: {t['brand']}; }}
+QPushButton#dbpill[state="ok"] {{ color: {t['st_run']}; }}
+QPushButton#dbpill[state="bad"] {{ color: {t['st_stop']}; }}
+QPushButton#dbpill::menu-indicator {{ image: none; width: 0; }}
+QMenu {{ background: {t['dialog_bg']}; border: 1px solid {t['glass_border']}; padding: 6px; }}
+QMenu::item {{ padding: 8px 14px; border-radius: 8px; color: {t['ink']}; }}
+QMenu::item:selected {{ background: {t['nav_active']}; color: {t['brand_ink']}; }}
+#card {{ background: {t['glass']}; border: 1px solid {t['glass_border']}; border-radius: 16px; }}
+#cardflat {{ background: {t['glass2']}; border: 1px solid {t['glass_border2']}; border-radius: 10px; }}
+QFrame#hero {{ border: 1px solid rgba(79,227,193,0.24); border-radius: 16px; background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(79,227,193,0.10), stop:0.38 {t['glass']}, stop:1 {t['glass']}); }}
+QFrame#statband {{ background: {t['glass']}; border: 1px solid {t['glass_border']}; border-radius: 16px; }}
+QFrame#statband QLabel[cls="statsep"] {{ background: {t['glass_border']}; max-width: 1px; min-width: 1px; }}
+QFrame#hero QLabel[cls="eyebrow"] {{ color: {t['brand']}; }}
 QLabel {{ background: transparent; }}
-QLabel[cls="h1"] {{ font-size: 26px; font-weight: 700; }}
-QLabel[cls="h3"] {{ font-size: 15px; font-weight: 700; }}
+QLabel[cls="eyebrow"] {{ color: {t['brand']}; font-size: 10px; font-weight: 700; letter-spacing: 1.9px; }}
+QLabel[cls="hero"] {{ font-size: 43px; font-weight: 800; color: {t['ink']}; letter-spacing: -1.6px; }}
+QLabel[cls="herobody"] {{ font-size: 14px; color: {t['ink2']}; }}
+QLabel[cls="h1"] {{ font-size: 30px; font-weight: 800; letter-spacing: -0.8px; }}
+QLabel[cls="h2"] {{ font-size: 22px; font-weight: 700; letter-spacing: -0.4px; }}
+QLabel[cls="h3"] {{ font-size: 14.5px; font-weight: 700; letter-spacing: -0.1px; }}
+QLabel[cls="h4"] {{ font-size: 13px; font-weight: 700; }}
 QLabel[cls="muted"] {{ color: {t['ink2']}; }}
 QLabel[cls="faint"] {{ color: {t['ink3']}; font-size: 12px; }}
-QLabel[cls="kpiv"] {{ font-size: 32px; font-weight: 800; color: {t["ink"]}; }}
-QLabel[cls="sect"] {{ color: {t['brand']}; font-size: 11px; font-weight: 700; letter-spacing: 1px; }}
+QLabel[cls="kpiv"] {{ font-size: 30px; font-weight: 800; color: {t['ink']}; letter-spacing: -0.8px; }}
+QLabel[cls="kpin"] {{ font-size: 11px; font-weight: 600; color: {t['ink3']}; letter-spacing: 0.4px; }}
+QLabel[cls="sect"] {{ color: {t['brand']}; font-size: 10.5px; font-weight: 700; letter-spacing: 1.4px; }}
 QLabel[cls="q"] {{ font-size: 24px; font-weight: 700; }}
-QLabel[cls="mono"] {{ font-family: Consolas,"Cascadia Mono",monospace; font-size: 12px; color: {t['ink2']}; }}
-QLabel[cls="tag"] {{ background: {t['surface2']}; border: 1px solid {t['line']}; border-radius: 7px; padding: 2px 9px; color: {t['ink2']}; font-size: 12px; }}
-QLabel[cls="pill"] {{ border: 1px solid {t['line']}; border-radius: 15px; padding: 6px 12px; font-size: 12px; font-weight: 600; color: {t['ink2']}; background: {t['surface']}; }}
-QLabel[cls="guide"] {{ background: {t['brand_soft']}; color: {t['brand_ink']}; border-radius: 12px; padding: 14px 16px; }}
-QLabel[cls="warn"] {{ background: {t['maint_soft']}; color: #92400E; border-radius: 12px; padding: 12px 16px; font-weight: 500; }}
-QPushButton {{ border: 1px solid {t['line']}; background: {t['surface']}; border-radius: 10px; padding: 0 14px; min-height: 36px; font-weight: 600; }}
-QPushButton:hover {{ border-color: {t['ink3']}; background: {t['surface2']}; }}
-QPushButton:disabled {{ color: {t['ink3']}; }}
-QPushButton[kind="pri"] {{ border: 0; color: {t["on_brand"]}; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['brand']}, stop:1 {t['brand2']}); }}
-QPushButton[kind="pri"]:hover {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {t['brand2']}, stop:1 {t['brand']}); }}
-QPushButton[kind="dng"] {{ color: #EF4444; }}
-QPushButton[kind="dng"]:hover {{ background: {t['bad_soft']}; border-color: #EF4444; }}
+QLabel[cls="mono"] {{ font-family: Consolas,"Cascadia Mono",monospace; font-size: 11.5px; color: {t['ink2']}; }}
+QLabel[cls="tag"] {{ background: {t['glass2']}; border: 1px solid {t['glass_border']}; border-radius: 8px; padding: 2px 9px; color: {t['ink2']}; font-size: 11px; }}
+QLabel[cls="pill"] {{ border: 1px solid {t['glass_border']}; border-radius: 15px; padding: 6px 12px; font-size: 12px; font-weight: 600; color: {t['ink2']}; background: {t['glass']}; }}
+QLabel[cls="guide"] {{ background: {t['brand_soft']}; color: {t['brand_ink']}; border-radius: 10px; padding: 14px 16px; }}
+QLabel[cls="warn"] {{ background: {t['maint_soft']}; color: {t['warn_ink']}; border-radius: 10px; padding: 12px 16px; font-weight: 500; }}
+QPushButton {{ border: 1px solid {t['glass_border']}; background: {t['btn_bg']}; border-radius: 10px; padding: 0 14px; min-height: 38px; font-weight: 600; }}
+QPushButton:hover {{ border-color: {t['brand']}; background: {t['btn_hover']}; }}
+QPushButton:pressed {{ background: {t['nav_active']}; }}
+QPushButton:focus {{ border: 1px solid {t['brand']}; }}
+QPushButton:disabled {{ color: {t['ink3']}; background: transparent; }}
+QPushButton[kind="pri"] {{ border: 0; color: {t['on_brand']}; background: {t['brand']}; padding: 0 20px; }}
+QPushButton[kind="pri"]:hover {{ background: {t['brand2']}; color: #FFFFFF; }}
+QPushButton[kind="pri"]:pressed {{ background: {t['brand2']}; }}
+QPushButton[kind="pri"]:focus {{ border: 2px solid {t['ink']}; }}
+QPushButton[kind="dng"] {{ color: {t['st_stop']}; }}
+QPushButton[kind="dng"]:hover {{ background: {t['bad_soft']}; border-color: {t['st_stop']}; }}
 QPushButton[kind="gh"] {{ border: 0; background: transparent; color: {t['ink2']}; }}
-QPushButton[kind="gh"]:hover {{ background: {t['surface2']}; }}
-QPushButton[kind="sm"] {{ min-height: 30px; font-size: 12px; padding: 0 10px; border-radius: 8px; }}
-QPushButton[kind="chip"] {{ border-radius: 15px; min-height: 28px; padding: 0 12px; font-size: 12px; }}
+QPushButton[kind="gh"]:hover {{ background: {t['btn_hover']}; color: {t['ink']}; }}
+QPushButton[kind="row"] {{ border: 0; background: transparent; color: {t['ink2']}; text-align: left; padding: 0 10px; min-height: 40px; border-radius: 10px; font-weight: 600; }}
+QPushButton[kind="row"]:hover {{ background: {t['btn_hover']}; color: {t['ink']}; }}
+QPushButton[kind="sm"] {{ min-height: 32px; font-size: 12px; padding: 0 10px; border-radius: 8px; }}
+QPushButton[kind="chip"] {{ border-radius: 15px; min-height: 30px; padding: 0 12px; font-size: 12px; }}
 QPushButton[kind="chip"][on="true"] {{ border-color: {t['brand']}; background: {t['brand_soft']}; color: {t['brand_ink']}; }}
-QPushButton[kind="seg"] {{ border: 0; background: transparent; border-radius: 7px; min-height: 28px; color: {t['ink2']}; }}
-QPushButton[kind="seg"][on="true"] {{ background: {t['surface']}; color: {t['brand_ink']}; }}
-#seg {{ background: {t['surface2']}; border: 1px solid {t['line']}; border-radius: 10px; }}
-QLineEdit, QTextEdit, QComboBox, QPlainTextEdit {{ border: 1px solid {t['line']}; border-radius: 10px; background: {t['surface']}; padding: 8px 10px; selection-background-color: {t['brand']}; selection-color: #0A0A0A; }}
-QLineEdit:focus, QTextEdit:focus, QComboBox:focus {{ border: 1px solid {t['brand']}; }}
-QLineEdit#gsearch {{ background: {t['surface2']}; border-radius: 12px; padding: 10px 14px; min-width: 380px; }}
+QPushButton[kind="seg"] {{ border: 0; background: transparent; border-radius: 8px; min-height: 30px; color: {t['ink2']}; padding: 0 10px; }}
+QPushButton[kind="seg"][on="true"] {{ background: {t['brand_soft']}; color: {t['brand_ink']}; }}
+#seg {{ background: {t['glass2']}; border: 1px solid {t['glass_border']}; border-radius: 10px; }}
+QLineEdit, QTextEdit, QComboBox, QPlainTextEdit {{ border: 1px solid {t['glass_border']}; border-radius: 10px; background: {t['input_bg']}; padding: 8px 10px; selection-background-color: {t['brand']}; selection-color: {t['on_brand']}; }}
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {t['brand']}; }}
+QLineEdit#gsearch {{ background: {t['input_bg']}; border-radius: 13px; padding: 9px 14px; min-width: 300px; max-width: 380px; }}
 QComboBox::drop-down {{ border: 0; width: 26px; }}
-QComboBox QAbstractItemView {{ background: {t['surface']}; border: 1px solid {t['line']}; selection-background-color: {t['brand']}; selection-color: #0A0A0A; outline: 0; }}
-QTableWidget {{ background: {t['surface']}; border: 0; gridline-color: transparent; outline: 0; alternate-background-color: {t['surface']}; }}
+QComboBox QAbstractItemView {{ background: {t['dialog_bg']}; border: 1px solid {t['glass_border']}; selection-background-color: {t['brand']}; selection-color: {t['on_brand']}; outline: 0; }}
+QTableWidget {{ background: transparent; border: 0; gridline-color: transparent; outline: 0; alternate-background-color: transparent; }}
 QTableWidget::item {{ padding: 10px 12px; border-bottom: 1px solid {t['line2']}; }}
+QTableWidget::item:hover {{ background: {t['btn_hover']}; }}
 QTableWidget::item:selected {{ background: {t['brand_soft']}; color: {t['brand_ink']}; }}
-QHeaderView::section {{ background: {t['surface2']}; color: {t['ink3']}; border: 0; border-bottom: 1px solid {t['line']}; padding: 10px 12px; font-size: 11px; font-weight: 700; }}
+QHeaderView {{ background: transparent; }}
+QHeaderView::section {{ background: transparent; color: {t['ink3']}; border: 0; border-bottom: 1px solid {t['glass_border']}; padding: 10px 12px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; }}
 QListWidget {{ border: 0; background: transparent; outline: 0; }}
-QListWidget::item {{ border: 1px solid {t['line']}; border-radius: 12px; padding: 10px; margin-bottom: 6px; }}
+QListWidget::item {{ border: 1px solid {t['glass_border']}; border-radius: 10px; padding: 10px; margin-bottom: 6px; }}
 QListWidget::item:selected {{ background: {t['brand_soft']}; border-color: {t['brand']}; color: {t['brand_ink']}; }}
 QTextBrowser {{ background: transparent; border: 0; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {t['line']}; border-radius: 4px; min-height: 30px; }}
+QScrollBar:vertical {{ background: transparent; width: 9px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {t['glass_border']}; border-radius: 4px; min-height: 30px; }}
 QScrollBar::handle:vertical:hover {{ background: {t['ink3']}; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {t['line']}; border-radius: 4px; min-width: 30px; }}
+QScrollBar:horizontal {{ background: transparent; height: 9px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {t['glass_border']}; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QProgressBar {{ background: {t['line2']}; border: 0; border-radius: 3px; max-height: 6px; min-height: 6px; text-align: center; }}
-QFrame#day {{ background: {t['surface']}; border: 1px solid {t['line']}; border-radius: 12px; }}
+QFrame#day {{ background: {t['glass']}; border: 1px solid {t['glass_border']}; border-radius: 10px; }}
 QFrame#day[sel="true"] {{ border: 2px solid {t['brand']}; }}
-QFrame#day[out="true"] {{ background: {t['surface2']}; }}
+QFrame#day[out="true"] {{ background: {t['glass2']}; }}
+QFrame#day[dim="true"] {{ background: {t['glass2']}; border: 1px dashed {t['glass_border']}; }}
 QCheckBox {{ spacing: 9px; padding: 3px 0; }}
-QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {t['line']}; border-radius: 5px; background: {t['surface']}; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; border: 1px solid {t['glass_border']}; border-radius: 5px; background: {t['input_bg']}; }}
 QCheckBox::indicator:checked {{ background: {t['brand']}; border-color: {t['brand']}; }}
-QWidget#pageinner {{ background: transparent; }}
-QFrame#toast {{ background: #151515; border: 1px solid #FF6A00; border-radius: 12px; }}
-QFrame#toast[err="true"] {{ background: #7F1D1D; }}
-QFrame#toast QLabel {{ color: #FFFFFF; font-weight: 500; }}
+QFrame#toast {{ background: {t['dialog_bg']}; border: 1px solid {t['brand']}; border-radius: 12px; }}
+QFrame#toast[err="true"] {{ background: {t['bad_soft']}; border-color: {t['st_stop']}; }}
+QFrame#toast QLabel {{ color: {t['ink']}; font-weight: 500; }}
+QDialog#palette {{ background: {t['dialog_bg']}; border: 1px solid {t['glass_border']}; border-radius: 16px; }}
+QLineEdit#palette_edit {{ background: transparent; border: 0; border-bottom: 1px solid {t['glass_border']}; border-radius: 0; padding: 12px 8px; font-size: 15px; }}
+QListWidget#palette_list::item {{ border: 0; border-radius: 10px; padding: 10px 12px; margin: 0 0 2px 0; color: {t['ink']}; }}
+QListWidget#palette_list::item:selected {{ background: {t['nav_active']}; color: {t['brand_ink']}; }}
+QPlainTextEdit#handovertext {{ font-family: Consolas,"Cascadia Mono",monospace; font-size: 12px; background: {t['input_bg']}; border-radius: 10px; padding: 12px; }}
 """
+
+
+class GlassCard(QFrame):
+    """Frosted surface. Only the live hero (property live=true) carries the thin mint corner edge."""
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        corner = T.get("corner")
+        if not corner or not self.property("live"):
+            return
+        w, h = self.width(), self.height()
+        if w < 56 or h < 56:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        glow, bright = QColor(T["corner_glow"]), QColor(corner)
+        length, rad, inset = 20, 16, 1.2
+        for sx, sy in ((1, 1), (-1, -1)):
+            p.save()
+            p.translate(inset if sx > 0 else w - inset, inset if sy > 0 else h - inset)
+            p.scale(sx, sy)
+            path = QPainterPath()
+            path.moveTo(length, 0)
+            path.lineTo(rad, 0)
+            path.arcTo(QRectF(0, 0, rad * 2, rad * 2), 90, 90)
+            path.lineTo(0, length)
+            p.setPen(QPen(glow, 5))
+            p.drawPath(path)
+            p.setPen(QPen(bright, 1.4))
+            p.drawPath(path)
+            p.restore()
+
+
+class AuroraRoot(QWidget):
+    """Root canvas: obsidian gradient, two quiet mint glows and a faint ledger dot grid."""
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        try:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            w, h = self.width(), self.height()
+            span = max(w, h, 1)
+            for cx, cy, rad, col in ((w, 0, int(span * 0.58), T["glow_a"]), (0, h, int(span * 0.46), T["glow_b"])):
+                c, fade = QColor(col), QColor(col)
+                fade.setAlpha(0)
+                g = QRadialGradient(QPointF(cx, cy), rad)
+                g.setColorAt(0.0, c)
+                g.setColorAt(1.0, fade)
+                p.fillRect(self.rect(), QBrush(g))
+            dot = QColor(T["ink3"])
+            dot.setAlpha(20)
+            p.setPen(QPen(dot, 1))
+            for x in range(40, w, 44):
+                for y in range(40, h, 44):
+                    p.drawPoint(x, y)
+        except Exception:
+            pass
+
+
+class PulseStrip(QWidget):
+    """One bar per machine, coloured by live status. Click a bar to open that machine's record."""
+
+    picked = Signal(str)
+
+    def __init__(self, machines=(), statuses=None, parent=None):
+        super().__init__(parent)
+        self.statuses = statuses or {}
+        self.items = [(m["id"], self.statuses.get(m["id"], "Unknown"), m.get("reason", "")) for m in machines]
+        self.hover = -1
+        self.setMouseTracking(True)
+        self.setFixedHeight(30)
+        self.setMinimumWidth(220)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Live heartbeat · click a machine bar")
+
+    def _geom(self):
+        n = len(self.items)
+        if n <= 0:
+            return [], 0
+        gap = 5
+        bw = max(5.0, min(18.0, (self.width() - 4 - gap * (n - 1)) / n))
+        total = n * bw + (n - 1) * gap
+        start = max(2.0, (self.width() - total) / 2)
+        return [(start + i * (bw + gap), bw) for i in range(n)], bw
+
+    def reveal(self, pos):
+        geoms, _ = self._geom()
+        idx = -1
+        for i, (x, bw) in enumerate(geoms):
+            if x - 2 <= pos <= x + bw + 2:
+                idx = i
+                break
+        if idx != self.hover:
+            self.hover = idx
+            self.update()
+        if idx >= 0:
+            mid, st, why = self.items[idx]
+            tip = f"{mid} · {st}" + (f"\n{why}" if why else "")
+            QToolTip.showText(self.mapToGlobal(QPointF(pos, 26).toPoint()), tip, self)
+        else:
+            QToolTip.hideText()
+
+    def mouseMoveEvent(self, e):
+        self.reveal(e.position().x())
+
+    def leaveEvent(self, e):
+        self.hover = -1
+        QToolTip.hideText()
+        self.update()
+
+    def mousePressEvent(self, e):
+        geoms, _ = self._geom()
+        x = e.position().x()
+        for i, (bx, bw) in enumerate(geoms):
+            if bx <= x <= bx + bw:
+                self.picked.emit(self.items[i][0])
+                return
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        geoms, _ = self._geom()
+        if not geoms:
+            pen = QPen(QColor(T["line"]), 2)
+            p.setPen(pen)
+            p.setBrush(QBrush(QColor(T["line"])))
+            p.drawRoundedRect(QRectF(0, 12, self.width(), 6), 3, 3)
+            return
+        h = 22
+        y = (self.height() - h) / 2
+        for i, ((x, bw), (mid, st, _)) in enumerate(zip(geoms, self.items)):
+            col = QColor(ST.get(st, ST["Unknown"])[0])
+            if st == "Unknown":
+                col.setAlpha(110)
+            if i == self.hover:
+                col = QColor(ST.get(st, ST["Unknown"])[0])
+                p.setPen(QPen(QColor(T["ink"]), 1.5))
+                p.setBrush(QBrush(col))
+                p.drawRoundedRect(QRectF(x - 1, y - 3, bw + 2, h + 6), 4, 4)
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(col))
+                p.drawRoundedRect(QRectF(x, y, bw, h), 3, 3)
+
+
+class PaletteDialog(QDialog):
+    """Command palette (Ctrl+K): jump to any page or run a quick action from the keyboard."""
+
+    def __init__(self, parent, commands):
+        super().__init__(parent)
+        self.setObjectName("palette")
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setModal(True)
+        self.resize(600, 430)
+        self.commands = commands
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 10, 14, 14)
+        v.setSpacing(8)
+        self.edit = QLineEdit()
+        self.edit.setObjectName("palette_edit")
+        self.edit.setPlaceholderText("Type a page or action…  (Esc to close)")
+        v.addWidget(self.edit)
+        self.list = QListWidget()
+        self.list.setObjectName("palette_list")
+        v.addWidget(self.list, 1)
+        self.edit.textChanged.connect(self.filter)
+        self.edit.returnPressed.connect(self._run_current)
+        self.list.itemActivated.connect(self._run)
+        self.filter("")
+
+    def visible_commands(self, text):
+        words = text.strip().lower().split()
+        if not words:
+            return list(self.commands)
+        return [c for c in self.commands if all(w in (c[0] + " " + c[1]).lower() for w in words)]
+
+    def filter(self, text=""):
+        self.list.clear()
+        for title, group, ic, cb in self.visible_commands(text):
+            it = QListWidgetItem(icon(ic, T["ink2"], 17), f"{title}    ·  {group}")
+            it.setData(Qt.ItemDataRole.UserRole, cb)
+            self.list.addItem(it)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+
+    def _run_current(self):
+        it = self.list.currentItem()
+        if it is not None:
+            self._run(it)
+
+    def _run(self, item):
+        cb = item.data(Qt.ItemDataRole.UserRole)
+        self.accept()
+        if cb:
+            QTimer.singleShot(0, cb)
 
 
 # ───────────────────────── small widget helpers ─────────────────────────
@@ -274,6 +559,17 @@ def iconbtn(ic, cb, kind="gh", tip=None, small=True, color=None):
     return b
 
 
+SHORTCUTS = [
+    ("Ctrl+K", "Command palette — jump to a page or run an action"),
+    ("Ctrl+Shift+H", "Open shift overview and handover"),
+    ("Ctrl+1 … Ctrl+0", "Switch between the ten pages"),
+    ("Ctrl+F", "Search the knowledge base"),
+    ("Ctrl+S", "Save the database"),
+    ("Ctrl+Shift+L", "Switch Glass Ledger / Pearl theme"),
+    ("F1", "Show this shortcut list"),
+]
+
+
 class CardLayout(QVBoxLayout):
     """Vertical layout that keeps content packed at the top: any extra height goes to a hidden spacer,
     so rows never spread apart when a neighbouring card is taller."""
@@ -299,7 +595,7 @@ class CardLayout(QVBoxLayout):
 
 
 def card(spacing=12, margins=(20, 18, 20, 20), flat=False, fill=False):
-    f = QFrame()
+    f = GlassCard()
     f.setObjectName("cardflat" if flat else "card")
     lay = QVBoxLayout(f) if fill else CardLayout(f)
     lay.setContentsMargins(*margins)
@@ -331,9 +627,10 @@ def bubble(name, color, bg, size=40, isz=20):
 
 
 def chip(status):
-    c, _, softk = ST.get(status, ST["Unknown"])
+    c = ST.get(status, ST["Unknown"])[0]
+    softk = ST.get(status, ST["Unknown"])[2]
     l = QLabel("●  " + status)
-    l.setStyleSheet(f"background:{T[softk]};color:{c};border-radius:11px;padding:3px 10px;font-weight:600;font-size:12px;")
+    l.setStyleSheet(f"background:{T[softk]};color:{status_ink(status)};border-radius:11px;padding:3px 10px;font-weight:600;font-size:12px;")
     l.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     return l
 
@@ -355,6 +652,151 @@ class ClickFrame(QFrame):
         if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
         super().mouseReleaseEvent(e)
+
+
+class SidebarRowButton(QAbstractButton):
+    """Flat navigation row: icon + label, optional count/meta pill, rounded active state and a compact icon-only mode."""
+
+    def __init__(self, icon_name, label, meta="", height=40, parent=None):
+        super().__init__(parent)
+        self._icon = icon_name
+        self._label = label
+        self._meta = meta
+        self._tip = ""
+        self._badge = 0
+        self._active = False
+        self._collapsed = False
+        self._hover = False
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setAccessibleName(label)
+        self._sync_tip()
+
+    def _sync_tip(self):
+        self.setToolTip(self._tip or self._label)
+
+    def set_label(self, text):
+        self._label = text
+        self.setAccessibleName(text)
+        self._sync_tip()
+        self.updateGeometry()
+        self.update()
+
+    def set_tooltip(self, text):
+        self._tip = text
+        self._sync_tip()
+
+    def set_icon_name(self, name):
+        self._icon = name
+        self.update()
+
+    def set_meta(self, text):
+        self._meta = text
+        self.update()
+
+    def set_badge(self, count):
+        count = max(0, int(count or 0))
+        if count != self._badge:
+            self._badge = count
+            self.update()
+
+    def set_active(self, on):
+        on = bool(on)
+        if on != self._active:
+            self._active = on
+            self.update()
+
+    def set_collapsed(self, on):
+        on = bool(on)
+        if on != self._collapsed:
+            self._collapsed = on
+            self.updateGeometry()
+            self.update()
+
+    def enterEvent(self, event):
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
+    def sizeHint(self):
+        return QSize(64 if self._collapsed else 220, self.height())
+
+    def paintEvent(self, event):
+        if not T:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        w, h = self.width(), self.height()
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        if self._active:
+            p.setPen(QPen(QColor(T["side_line"]), 1))
+            p.setBrush(QColor(T["side_active"]))
+            p.drawRoundedRect(rect, 10, 10)
+        elif self._hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T["side_hover"]))
+            p.drawRoundedRect(rect, 10, 10)
+        if self._active:
+            bar = QRectF((w - 14) / 2, h - 6.5, 14, 3) if self._collapsed else QRectF(5, (h - 16) / 2, 3, 16)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T["side_accent"]))
+            p.drawRoundedRect(bar, 1.5, 1.5)
+        icon_size = 20
+        icon_y = (h - icon_size) / 2
+        icon_x = (w - icon_size) / 2 if self._collapsed else 18
+        ink = T["side_accent"] if self._active else ("#FFFFFF" if self._hover else T["side_ink"])
+        p.drawPixmap(int(round(icon_x)), int(round(icon_y)), pix(self._icon, ink, icon_size, 1.8))
+        if not self._collapsed and self._label:
+            font = QFont(self.font())
+            font.setPixelSize(13)
+            font.setWeight(QFont.Weight.DemiBold if self._active else QFont.Weight.Medium)
+            p.setFont(font)
+            fm = QFontMetrics(font)
+            reserve = 10.0
+            if self._badge > 0:
+                bt = str(self._badge)
+                bw = max(22.0, fm.horizontalAdvance(bt) + 14.0)
+                br = QRectF(w - 12 - bw, (h - 18) / 2, bw, 18)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(T["side_badge_bg"]))
+                p.drawRoundedRect(br, 9, 9)
+                p.setPen(QColor(T["side_badge"]))
+                p.drawText(br, int(Qt.AlignmentFlag.AlignCenter), bt)
+                reserve = bw + 8
+            elif self._meta:
+                mw = max(24.0, fm.horizontalAdvance(self._meta) + 12.0)
+                mr = QRectF(w - 12 - mw, (h - 18) / 2, mw, 18)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(T["side_kbd_bg"]))
+                p.drawRoundedRect(mr, 7, 7)
+                mf = QFont(font)
+                mf.setPixelSize(10)
+                mf.setWeight(QFont.Weight.DemiBold)
+                p.setFont(mf)
+                p.setPen(QColor(T["side_muted"]))
+                p.drawText(mr, int(Qt.AlignmentFlag.AlignCenter), self._meta)
+                reserve = mw + 8
+            p.setFont(font)
+            tw = max(12.0, w - 48 - reserve)
+            text = fm.elidedText(self._label, Qt.TextElideMode.ElideRight, int(tw))
+            p.setPen(QColor("#FFFFFF" if self._active else T["side_ink"]))
+            p.drawText(QRectF(48, 0, tw, h), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), text)
+        if self._collapsed and self._badge > 0:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T["side_badge"]))
+            p.drawEllipse(QPointF(icon_x + icon_size - 2, icon_y + 2), 3.4, 3.4)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["side_accent"]), 1.3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), 8, 8)
 
 
 def row_item(ic, ic_color, ic_bg, title, sub, trailing=None, cb=None):
@@ -409,7 +851,7 @@ class Page(QScrollArea):
         inner.setObjectName("pageinner")
         inner.setMaximumWidth(1560)
         lay = QVBoxLayout(inner)
-        lay.setContentsMargins(28, 26, 28, 36)
+        lay.setContentsMargins(32, 28, 36, 44)
         lay.setSpacing(18)
         outer.addStretch(1)
         outer.addWidget(inner, 1000)
@@ -421,7 +863,8 @@ class Page(QScrollArea):
 def page_header(lay, title, subtitle, widgets=()):
     row = QHBoxLayout()
     col = QVBoxLayout()
-    col.setSpacing(4)
+    col.setSpacing(3)
+    col.addWidget(lab("SENTRYX · OPERATIONS", "eyebrow"))
     col.addWidget(lab(title, "h1"))
     col.addWidget(lab(subtitle, "muted"))
     row.addLayout(col, 1)
@@ -452,8 +895,8 @@ class Donut(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(15, 15, 146, 146)
-        pen = QPen(QColor(T["line2"]), 18)
+        r = QRectF(17, 17, 142, 142)
+        pen = QPen(QColor(T["line2"]), 14)
         p.setPen(pen)
         p.drawEllipse(r)
         start = 90 * 16
@@ -462,7 +905,7 @@ class Donut(QWidget):
             if not v or not self.total:
                 continue
             span = int(-360 * 16 * v / self.total)
-            pen = QPen(QColor(ST[k][0]), 18)
+            pen = QPen(QColor(ST[k][0]), 14)
             pen.setCapStyle(Qt.PenCapStyle.FlatCap)
             p.setPen(pen)
             p.drawArc(r, start, span)
@@ -478,6 +921,38 @@ class Donut(QWidget):
         p.setFont(f)
         p.setPen(QColor(T["ink3"]))
         p.drawText(QRectF(0, 98, 176, 18), Qt.AlignmentFlag.AlignCenter, "MACHINES")
+        p.end()
+
+
+class Sparkline(QWidget):
+    """Tiny trend line for an EWS storage monitor's recorded samples."""
+
+    def __init__(self, values, color):
+        super().__init__()
+        self.values, self.color = list(values), color
+        self.setFixedHeight(34)
+        self.setMinimumWidth(110)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        vs = self.values
+        w, h = self.width(), self.height()
+        if len(vs) < 2:
+            p.setPen(QColor(T["ink3"]))
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "collecting samples…")
+            p.end()
+            return
+        lo, hi = min(vs), max(vs)
+        span = (hi - lo) or 1.0
+        pts = [QPointF(2 + i * (w - 4) / (len(vs) - 1), h - 4 - (v - lo) / span * (h - 10)) for i, v in enumerate(vs)]
+        pen = QPen(QColor(self.color), 2)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.drawPolyline(QPolygonF(pts))
+        p.setBrush(QColor(self.color))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(pts[-1], 3, 3)
         p.end()
 
 
@@ -724,6 +1199,7 @@ class HourChart(QWidget):
             p.setPen(QColor(T["ink3"]))
             p.drawText(QRectF(0, y - 8, l - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(round(n * i / 4)))
         bw = cw / 24
+        label_step = max(1, len(self.hours) // 8)
         for h in self.hours:
             x = l + h["hour"] * bw + bw * 0.16
             w = bw * 0.68
@@ -748,7 +1224,7 @@ class HourChart(QWidget):
             else:
                 p.setPen(QPen(QColor(T["line"]), 2))
                 p.drawLine(QPointF(x + w * 0.2, t + ch - 1), QPointF(x + w * 0.8, t + ch - 1))
-            if h["hour"] % 3 == 0:
+            if h["hour"] % label_step == 0:
                 p.setPen(QColor(T["ink3"]))
                 p.drawText(QRectF(x - 10, t + ch + 8, w + 20, 16), Qt.AlignmentFlag.AlignCenter, f"{h['hour']:02d}")
         p.end()
@@ -1209,12 +1685,12 @@ class FlowEditor(QWidget):
 class MainWindow(QMainWindow):
     NAV = [("dashboard", "Dashboard", "dashboard"), ("registry", "Machine Registry", "cpu"),
            ("wizard", "Troubleshooting", "route"), ("knowledge", "Knowledge Base", "book"), ("shift", "Shift Calendar", "calendar"),
-           ("telemetry", "Telemetry", "activity"), ("tools", "Tools Launcher", "terminal"), ("remote", "Remote Fleet", "monitor"),
+           ("telemetry", "Telemetry", "activity"), ("ews", "Early Warning", "shield"), ("tools", "Tools Launcher", "terminal"), ("remote", "Remote Fleet", "monitor"),
            ("scripts", "Script Timeline", "history"), ("users", "Users & Activity", "users")]
 
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("ZENTREK", "AVIKnowledgeHub")
+        self.settings = QSettings("Sentryx", "AVIKnowledgeHub")
         self.theme = self.settings.value("theme", "dark")
         if self.theme not in THEMES:
             self.theme = "dark"
@@ -1233,6 +1709,8 @@ class MainWindow(QMainWindow):
         self.flow_state = dict(name=None, graph=None, dirty=False)
         self.flow_editor = None
         self.tele = dict(day=date.today())
+        self.dash_view = "overview"
+        self.ews_state = dict(view="all")
         self.tools_state = dict(q="", hidden=False)
         self.tools_grid = None
         self._tools_all = []
@@ -1246,9 +1724,9 @@ class MainWindow(QMainWindow):
         self.ping_q, self.ping_pending = queue.Queue(), 0
         today = date.today()
         self.shift = dict(y=today.year if today.year == 2026 else 2026, m=today.month if today.year == 2026 else 11,
-                          d=today.day if today.year == 2026 else 20)
+                          d=today.day if today.year == 2026 else 20, g="all", s="all")
         self.toast_frame = None
-        self.setWindowTitle("ZENTREK  /  AVI Knowledge Hub")
+        self.setWindowTitle("Sentryx  /  AVI Knowledge Hub")
         scr = QApplication.primaryScreen().availableGeometry()
         ww, wh = min(1480, int(scr.width() * 0.94)), min(920, int(scr.height() * 0.90))
         self.resize(ww, wh)
@@ -1258,7 +1736,14 @@ class MainWindow(QMainWindow):
         self._build_shell()
         self.sync_layout()
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_db)
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=lambda: self.search.setFocus())
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
+        QShortcut(QKeySequence("Ctrl+Shift+H"), self, activated=self.open_handover)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self.focus_search)
+        QShortcut(QKeySequence("Ctrl+Shift+L"), self, activated=self.toggle_theme)
+        QShortcut(QKeySequence("F1"), self, activated=self.show_shortcuts)
+        for idx, (key, _, _) in enumerate(self.NAV):
+            QShortcut(QKeySequence("Ctrl+" + (str(idx + 1) if idx < 9 else "0")), self,
+                      activated=lambda k=key: self.go(k))
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_status)
         self.timer.start(15000)
@@ -1379,123 +1864,179 @@ class MainWindow(QMainWindow):
 
     # ── shell ──
     def _build_shell(self):
-        root = QWidget()
+        root = AuroraRoot()
         root.setObjectName("root")
         self.setCentralWidget(root)
         h = QHBoxLayout(root)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(0)
-        # sidebar
-        sb = QFrame()
-        sb.setObjectName("sidebar")
-        sb.setFixedWidth(260)
-        outer = QVBoxLayout(sb)
-        outer.setContentsMargins(0, 0, 0, 14)
-        outer.setSpacing(0)
-        side_scroll = QScrollArea()
-        side_scroll.setWidgetResizable(True)
-        side_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        side_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollBar:vertical{width:6px;}")
-        side_scroll.viewport().setAutoFillBackground(False)
-        side_inner = QWidget()
-        side_inner.setObjectName("sideinner")
-        side_inner.setStyleSheet("#sideinner{background:transparent;}")
-        side_scroll.setWidget(side_inner)
-        outer.addWidget(side_scroll, 1)
-        sl = QVBoxLayout(side_inner)
-        sl.setContentsMargins(14, 22, 14, 6)
-        sl.setSpacing(2)
-        brand = QHBoxLayout()
-        logo = QLabel()
-        logo.setFixedSize(40, 40)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        zp = asset_path("zentrek.png")
-        if zp:
-            logo.setPixmap(QPixmap(str(zp)).scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        else:
-            logo.setPixmap(pix("logo", "#FFFFFF", 22))
-            logo.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FF6A00,stop:1 #FFB347);border-radius:12px;")
-        brand.addWidget(logo)
-        bc = QVBoxLayout()
-        bc.setSpacing(0)
-        bc.addWidget(lab("ZENTREK", "brand"))
-        bc.addWidget(lab("AVI KNOWLEDGE HUB", "brandsub"))
-        brand.addLayout(bc)
-        brand.addStretch(1)
-        brand.setContentsMargins(8, 0, 0, 12)
-        sl.addLayout(brand)
-        sl.addWidget(lab("WORKSPACE", "navh"))
+        # ── grouped navigation sidebar: brand, page search, sectioned rows and profile footer ──
+        self.SIDEBAR_SECTIONS = [
+            ("Operations", ("dashboard", "registry", "wizard", "knowledge", "shift")),
+            ("Monitoring", ("telemetry", "ews")),
+            ("Workspace", ("tools", "remote", "scripts")),
+            ("Admin", ("users",)),
+        ]
+        self.SIDEBAR_LABELS = {
+            "dashboard": "Overview", "registry": "Machine floor", "wizard": "Troubleshooting",
+            "knowledge": "Knowledge base", "shift": "Shift calendar", "telemetry": "Signals",
+            "ews": "Early warnings", "tools": "Tools", "remote": "Remote fleet",
+            "scripts": "Script history", "users": "People & activity",
+        }
+        nav_meta = {key: (i, full, ic) for i, (key, full, ic) in enumerate(self.NAV)}
+        self._nav_titles = {key: full for key, full, _ in self.NAV}
+        self.sidebar_collapsed = str(self.settings.value("sidebar_collapsed", "false")).lower() == "true"
+        self.rail = rail = QFrame()
+        rail.setObjectName("rail")
+        rail.setFixedWidth(252)
+        rv = QVBoxLayout(rail)
+        rv.setContentsMargins(14, 14, 14, 12)
+        rv.setSpacing(8)
+        self._side_root_layout = rv
+        header = QHBoxLayout()
+        header.setContentsMargins(2, 0, 0, 0)
+        header.setSpacing(9)
+        self._side_header_layout = header
+        self.brandmark = QLabel()
+        self.brandmark.setObjectName("brandmark")
+        self.brandmark.setFixedSize(36, 36)
+        self.brandmark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.addWidget(self.brandmark, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.brand_text = QWidget()
+        bt = QVBoxLayout(self.brand_text)
+        bt.setContentsMargins(0, 0, 0, 0)
+        bt.setSpacing(0)
+        bt.addWidget(lab("SENTRYX", "brand"))
+        bt.addWidget(lab("SHIFT DESK", "brandsub"))
+        header.addWidget(self.brand_text, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.collapse_btn = QToolButton()
+        self.collapse_btn.setObjectName("sidecollapse")
+        self.collapse_btn.setFixedSize(28, 28)
+        self.collapse_btn.setIconSize(QSize(16, 16))
+        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.collapse_btn.clicked.connect(self.toggle_sidebar)
+        header.addWidget(self.collapse_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        rv.addLayout(header)
+        self.side_search_box = QFrame()
+        self.side_search_box.setObjectName("sidesearchbox")
+        self.side_search_box.setFixedHeight(38)
+        sh = QHBoxLayout(self.side_search_box)
+        sh.setContentsMargins(10, 0, 8, 0)
+        sh.setSpacing(6)
+        self.side_search = QLineEdit()
+        self.side_search.setObjectName("sidesearch")
+        self.side_search.setPlaceholderText("Search pages…")
+        self.side_search.setClearButtonEnabled(True)
+        self.side_search.setAccessibleName("Search pages in sidebar")
+        self.side_search.addAction(icon("search", T["side_muted"], 16), QLineEdit.ActionPosition.LeadingPosition)
+        self.side_search.textChanged.connect(self._filter_sidebar)
+        self.side_search.installEventFilter(self)
+        esc = QShortcut(QKeySequence("Escape"), self.side_search)
+        esc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        esc.activated.connect(self.side_search.clear)
+        sh.addWidget(self.side_search, 1)
+        kbd = lab("Ctrl K", "sidekbd")
+        kbd.setToolTip("Ctrl+K opens the command palette from anywhere")
+        sh.addWidget(kbd)
+        rv.addWidget(self.side_search_box)
+        self.side_scroll = QScrollArea()
+        self.side_scroll.setObjectName("sidescroll")
+        self.side_scroll.setWidgetResizable(True)
+        self.side_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.side_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.side_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        content = QWidget()
+        content.setObjectName("sidecontent")
+        cv = QVBoxLayout(content)
+        cv.setContentsMargins(0, 0, 2, 0)
+        cv.setSpacing(2)
         self.nav_btns = {}
-        for key, text, ic in self.NAV:
-            if key == "telemetry":
-                sl.addWidget(lab("OPERATIONS", "navh"))
-            b = QPushButton("  " + text)
-            b.setObjectName("nav")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setIcon(icon(ic, "#BDBDBD", 19))
-            b.setIconSize(QSize(19, 19))
-            b.clicked.connect(lambda _=False, k=key: self.go(k))
-            sl.addWidget(b)
-            self.nav_btns[key] = (b, ic)
-        sl.addWidget(lab("DATABASE", "navh"))
-        for text, ic, cb in (("Reconnect", "refresh", self.reconnect), ("Open other CSV", "folder", self.open_csv), ("Save database", "save", self.save_db)):
-            b = QPushButton("  " + text)
-            b.setObjectName("nav")
-            b.setIcon(icon(ic, "#BDBDBD", 19))
-            b.setIconSize(QSize(19, 19))
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda _=False, c=cb: c())
-            sl.addWidget(b)
-        sl.addStretch(1)
-        foot = QVBoxLayout()
-        foot.setContentsMargins(14, 8, 14, 0)
-        foot.setSpacing(4)
-        ec = QFrame()
+        self._side_sections = []
+        self._nav_tooltips = {}
+        for si, (section, keys) in enumerate(self.SIDEBAR_SECTIONS):
+            head = lab(section, "sidesect")
+            cv.addSpacing(2 if si == 0 else 9)
+            cv.addWidget(head)
+            cv.addSpacing(1)
+            rows = []
+            for key in keys:
+                idx, full, ic = nav_meta[key]
+                tip = f"{full}  ·  Ctrl+{(idx + 1) % 10}"
+                b = SidebarRowButton(ic, self.SIDEBAR_LABELS.get(key, full), height=42)
+                b.set_tooltip(tip)
+                b.clicked.connect(lambda _=False, k=key: self.go(k))
+                cv.addWidget(b)
+                self.nav_btns[key] = b
+                self._nav_tooltips[key] = tip
+                rows.append((key, b))
+            self._side_sections.append((head, rows))
+        self.side_empty = lab("No pages found.\nTry another word, or press Esc to clear.", "sideempty")
+        self.side_empty.setWordWrap(True)
+        self.side_empty.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.side_empty.setVisible(False)
+        cv.addWidget(self.side_empty)
+        cv.addStretch(1)
+        self.side_scroll.setWidget(content)
+        self.side_scroll.viewport().setStyleSheet("background: transparent;")
+        rv.addWidget(self.side_scroll, 1)
+        self.side_footsep = QFrame()
+        self.side_footsep.setObjectName("sidefootsep")
+        self.side_footsep.setFixedHeight(1)
+        rv.addWidget(self.side_footsep)
+        self.support_btn = SidebarRowButton("help", "Support & shortcuts", meta="F1", height=38)
+        self.support_btn.set_tooltip("Support & keyboard shortcuts  ·  F1")
+        self.support_btn.clicked.connect(self.show_shortcuts)
+        rv.addWidget(self.support_btn)
+        self.appearance_btn = SidebarRowButton("sun", "Appearance", meta="Dark", height=38)
+        self.appearance_btn.clicked.connect(self.toggle_theme)
+        rv.addWidget(self.appearance_btn)
+        ec = ClickFrame()
         ec.setObjectName("editorcard")
-        eh = QHBoxLayout(ec)
-        eh.setContentsMargins(12, 12, 8, 12)
+        ec.setCursor(Qt.CursorShape.PointingHandCursor)
+        ec.setToolTip("People, sign-in and activity log")
+        ec.clicked.connect(lambda: self.go("users"))
+        self.profile_card = ec
+        ev = QHBoxLayout(ec)
+        ev.setContentsMargins(8, 8, 8, 8)
+        ev.setSpacing(10)
+        self._side_profile_layout = ev
         self.avatar = QLabel()
-        self.avatar.setFixedSize(36, 36)
+        self.avatar.setFixedSize(34, 34)
         self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        eh.addWidget(self.avatar)
-        ecol = QVBoxLayout()
-        ecol.setSpacing(0)
-        self.ed_title = lab("Viewer mode", "edt")
-        self.ed_sub = lab("Read-only access", "eds")
-        ecol.addWidget(self.ed_title)
-        ecol.addWidget(self.ed_sub)
-        eh.addLayout(ecol, 1)
-        kb = QPushButton()
-        kb.setProperty("kind", "gh")
-        kb.setIcon(icon("key", "#BDBDBD", 17))
-        kb.setFixedSize(32, 32)
-        kb.setStyleSheet("background:transparent;border:0;min-height:0;")
-        kb.setToolTip("Users & activity")
-        kb.setCursor(Qt.CursorShape.PointingHandCursor)
-        kb.clicked.connect(lambda _=False: self.go("users"))
-        eh.addWidget(kb)
-        foot.addWidget(ec)
-        self.ed_btn = QPushButton()
-        self.ed_btn.setObjectName("nav")
-        self.ed_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ev.addWidget(self.avatar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.profile_text = QWidget()
+        pt = QVBoxLayout(self.profile_text)
+        pt.setContentsMargins(0, 0, 0, 0)
+        pt.setSpacing(1)
+        self.ed_title = lab("Viewer", "edt")
+        self.ed_sub = lab("Read-only", "eds")
+        pt.addWidget(self.ed_title)
+        pt.addWidget(self.ed_sub)
+        ev.addWidget(self.profile_text, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.profile_arrow = QLabel()
+        self.profile_arrow.setFixedSize(16, 16)
+        self.profile_arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        ev.addWidget(self.profile_arrow, 0, Qt.AlignmentFlag.AlignVCenter)
+        rv.addWidget(ec)
+        self.ed_btn = SidebarRowButton("key", "Sign in", height=36)
         self.ed_btn.clicked.connect(self.toggle_editor)
-        foot.addWidget(self.ed_btn)
-        outer.addLayout(foot)
-        h.addWidget(sb)
-        # right
+        rv.addWidget(self.ed_btn)
+        h.addWidget(rail)
+        self.set_sidebar_collapsed(self.sidebar_collapsed, save=False)
+        # ── right: one quiet topbar over the single scrolling sheet ──
         right = QVBoxLayout()
         right.setSpacing(0)
         top = QFrame()
         top.setObjectName("topbar")
-        top.setFixedHeight(68)
+        top.setFixedHeight(72)
         th = QHBoxLayout(top)
-        th.setContentsMargins(28, 0, 28, 0)
-        th.setSpacing(16)
+        th.setContentsMargins(28, 0, 24, 0)
+        th.setSpacing(12)
         cb = QVBoxLayout()
-        cb.setSpacing(0)
-        self.crumb_s = lab("ZENTREK Operations", "crumbs")
-        self.crumb_t = lab("Dashboard", "crumbt")
+        cb.setSpacing(1)
+        self.crumb_s = lab("SENTRYX · SHIFT DESK", "crumbs")
+        self.crumb_t = lab("Shift overview", "crumbt")
         cb.addStretch(1)
         cb.addWidget(self.crumb_s)
         cb.addWidget(self.crumb_t)
@@ -1504,22 +2045,42 @@ class MainWindow(QMainWindow):
         th.addStretch(1)
         self.search = QLineEdit()
         self.search.setObjectName("gsearch")
-        self.search.setPlaceholderText("Search knowledge articles, symptoms, machines…")
+        self.search.setPlaceholderText("Search machines, symptoms, articles…")
         self.search.returnPressed.connect(self.global_search)
         self.search_action = self.search.addAction(icon("search", T["ink3"], 17), QLineEdit.ActionPosition.LeadingPosition)
         th.addWidget(self.search)
-        th.addStretch(1)
-        self.db_pill = lab("", "pill")
-        self.dirty_pill = lab("●  Unsaved changes", "pill")
-        self.dirty_pill.setStyleSheet(f"background:{T['att_soft']};color:#C2410C;border-radius:15px;padding:6px 12px;font-weight:600;border:0;")
+        self.clock_lab = lab("", "clock")
+        self.clock_lab.setToolTip("Local time")
+        th.addWidget(self.clock_lab)
+        self.dirty_pill = lab("●  Unsaved", "pill")
+        self.db_pill = QPushButton("●  Database")
+        self.db_pill.setObjectName("dbpill")
+        self.db_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        dbm = QMenu(self.db_pill)
+        dbm.addAction(icon("refresh", T["ink2"], 16), "Reconnect database", self.reconnect)
+        dbm.addAction(icon("folder", T["ink2"], 16), "Open another CSV…", self.open_csv)
+        dbm.addAction(icon("save", T["ink2"], 16), "Save database", self.save_db)
+        self.db_pill.setMenu(dbm)
+        self.handover_btn = QPushButton()
+        self.handover_btn.setProperty("kind", "gh")
+        self.handover_btn.setFixedSize(38, 38)
+        self.handover_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.handover_btn.setToolTip("Shift overview & handover  ·  Ctrl+Shift+H")
+        self.handover_btn.clicked.connect(self.open_handover)
+        self.palette_btn = QPushButton()
+        self.palette_btn.setProperty("kind", "gh")
+        self.palette_btn.setFixedSize(38, 38)
+        self.palette_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.palette_btn.setToolTip("Command palette  ·  Ctrl+K")
+        self.palette_btn.clicked.connect(self.open_palette)
         self.theme_btn = QPushButton()
         self.theme_btn.setProperty("kind", "gh")
         self.theme_btn.setFixedSize(38, 38)
         self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.setToolTip("Switch Glass Ledger / Pearl theme  ·  Ctrl+Shift+L")
         self.theme_btn.clicked.connect(self.toggle_theme)
-        th.addWidget(self.db_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        th.addWidget(self.dirty_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        th.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        for w in (self.clock_lab, self.dirty_pill, self.db_pill, self.handover_btn, self.palette_btn, self.theme_btn):
+            th.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
         right.addWidget(top)
         self.stack = QStackedWidget()
         for key, _, _ in self.NAV:
@@ -1531,12 +2092,71 @@ class MainWindow(QMainWindow):
         wrap.setLayout(right)
         h.addWidget(wrap, 1)
 
+    def eventFilter(self, obj, event):
+        if obj is self.side_search and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            focused = event.type() == QEvent.Type.FocusIn
+            if self.side_search_box.property("focused") != focused:
+                self.side_search_box.setProperty("focused", focused)
+                self.side_search_box.style().unpolish(self.side_search_box)
+                self.side_search_box.style().polish(self.side_search_box)
+                self.side_search_box.update()
+        return super().eventFilter(obj, event)
+
+    def toggle_sidebar(self):
+        self.set_sidebar_collapsed(not self.sidebar_collapsed)
+
+    def set_sidebar_collapsed(self, collapsed, save=True):
+        collapsed = bool(collapsed)
+        self.sidebar_collapsed = collapsed
+        if save:
+            self.settings.setValue("sidebar_collapsed", "true" if collapsed else "false")
+        self.rail.setFixedWidth(78 if collapsed else 252)
+        self._side_root_layout.setContentsMargins(*(8, 14, 8, 12) if collapsed else (14, 14, 14, 12))
+        self._side_root_layout.setSpacing(6 if collapsed else 8)
+        self._side_header_layout.setContentsMargins(0, 0, 0, 0) if collapsed else (2, 0, 0, 0)
+        self._side_header_layout.setSpacing(4 if collapsed else 9)
+        self.brandmark.setFixedSize(34, 34) if collapsed else self.brandmark.setFixedSize(36, 36)
+        self.collapse_btn.setFixedSize(24, 24) if collapsed else self.collapse_btn.setFixedSize(28, 28)
+        self.brand_text.setVisible(not collapsed)
+        self.side_search_box.setVisible(not collapsed)
+        self._side_profile_layout.setContentsMargins(*(14, 6, 14, 6) if collapsed else (8, 8, 8, 8))
+        self.profile_text.setVisible(not collapsed)
+        self.profile_arrow.setVisible(not collapsed)
+        self.profile_card.setFixedHeight(46 if collapsed else 54)
+        for b in self.nav_btns.values():
+            b.set_collapsed(collapsed)
+        for b in (self.support_btn, self.appearance_btn, self.ed_btn):
+            b.set_collapsed(collapsed)
+        if collapsed and self.side_search.text():
+            self.side_search.blockSignals(True)
+            self.side_search.clear()
+            self.side_search.blockSignals(False)
+        self._filter_sidebar(self.side_search.text())
+        self.collapse_btn.setIcon(icon("right" if collapsed else "left", T["side_ink"], 16))
+        self.collapse_btn.setToolTip("Expand sidebar" if collapsed else "Collapse sidebar")
+        self.collapse_btn.setAccessibleName("Expand sidebar" if collapsed else "Collapse sidebar")
+
+    def _filter_sidebar(self, text):
+        q = (text or "").strip().lower()
+        any_match = False
+        for head, rows in self._side_sections:
+            group_match = False
+            for key, b in rows:
+                full = self._nav_titles.get(key, "")
+                short = self.SIDEBAR_LABELS.get(key, full)
+                match = not q or q in short.lower() or q in full.lower()
+                b.setVisible(match)
+                group_match = group_match or match
+            head.setVisible(group_match and not self.sidebar_collapsed)
+            any_match = any_match or group_match
+        self.side_empty.setVisible((not any_match) and not self.sidebar_collapsed)
+
     def apply_theme(self):
         T.clear()
         T.update(THEMES[self.theme])
         QApplication.instance().setStyleSheet(build_qss(T))
         self.search_action.setIcon(icon("search", T["ink3"], 17))
-        self.dirty_pill.setStyleSheet(f"background:{T['att_soft']};color:#C2410C;border-radius:15px;padding:6px 12px;font-weight:600;border:0;")
+        self.dirty_pill.setStyleSheet(f"background:{T['att_soft']};color:{T['warn_ink']};border-radius:15px;padding:6px 12px;font-weight:600;border:1px solid {T['glass_border']};")
         self.refresh_chrome()
 
     def toggle_theme(self):
@@ -1545,30 +2165,133 @@ class MainWindow(QMainWindow):
         self.apply_theme()
         self.refresh()
 
+    # ── command palette, shortcuts, quick copy ──
+    def palette_commands(self):
+        cmds = [(text, "Page", ic, lambda k=key: self.go(k)) for key, text, ic in self.NAV]
+        cmds += [
+            ("New article", "Knowledge", "plus", lambda: self.article_dialog(None)),
+            ("Pin a note", "Shift desk", "pin", lambda: self.note_dialog(None)),
+            ("Open shift overview & handover", "Shift desk", "handover", self.open_handover),
+            ("Focus knowledge search", "Search", "search", self.focus_search),
+            ("Run EWS checks now", "Early warning", "shield", self.ews_run_all),
+            ("Add EWS monitor", "Early warning", "plus", lambda: self.ews_monitor_dialog(None)),
+            ("Open EWS early warnings", "Early warning", "shield", lambda: self.go("ews")),
+            ("Copy fleet status summary", "System", "copy", self.copy_fleet_summary),
+            ("Refresh status now", "System", "refresh", self.refresh_status),
+            ("Toggle theme (Glass Ledger / Pearl)", "Appearance", "sun", self.toggle_theme),
+            ("Sign out" if self.is_editor else "Sign in", "Account", "lock", self.toggle_editor),
+            ("Keyboard shortcuts", "Help", "keyboard", self.show_shortcuts),
+        ]
+        return cmds
+
+    def open_palette(self):
+        self.palette_dialog = PaletteDialog(self, self.palette_commands())
+        self.palette_dialog.exec()
+
+    def focus_search(self):
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def show_shortcuts(self):
+        d = QDialog(self)
+        d.setWindowTitle("Sentryx shortcuts")
+        d.setMinimumWidth(450)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(12)
+        v.addWidget(lab("Keyboard shortcuts", "h3"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(9)
+        for row, (keys, desc) in enumerate(SHORTCUTS):
+            k = lab(keys, "tag")
+            k.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(k, row, 0)
+            grid.addWidget(lab(desc, "muted"), row, 1)
+        v.addLayout(grid)
+        v.addWidget(lab("Everything stays on this computer — Sentryx makes no network calls of its own.", "faint"))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b = btn("Close", None, "pri", d.accept)
+        b.setDefault(True)
+        row.addWidget(b)
+        v.addLayout(row)
+        d.exec()
+
+    def copy_text(self, text, ok_msg="Copied to clipboard"):
+        QGuiApplication.clipboard().setText(text)
+        self.toast(ok_msg)
+
+    def copy_fleet_summary(self):
+        lines = [f"Sentryx fleet status — {datetime.now().strftime('%Y-%m-%d %H:%M')}"]
+        for m in self.lay.get("machines", []):
+            lines.append(f"{m['name']} ({m['id']}) · {self.dstat(m['id'])}")
+        self.copy_text("\n".join(lines), "Fleet status copied to clipboard")
+
+    def copy_article(self):
+        i = self.kb["sel"]
+        if i is None or i >= len(self.be.rows):
+            return
+        r = self.be.rows[i]
+        self.copy_text(f"{r['title']}\n\nSymptoms:\n{r['symptoms']}\n\nSolution:\n{r['solution']}",
+                       "Article copied to clipboard")
+
+    def wiz_copy(self):
+        W = self.wiz
+        lines = [f"Troubleshooting: {W.get('issue') or ''}"]
+        if W.get("machine"):
+            lines.append(f"Machine: {W['machine']}")
+        for a in W.get("answers", []):
+            lines.append(f"Q: {a.get('q', '')}\nA: {a.get('v', a.get('a', ''))}")
+        if W.get("done"):
+            lines += ["", f"Outcome: {W['done']['title']}", W["done"]["text"]]
+        self.copy_text("\n".join(lines), "Outcome copied to clipboard")
+
+    def refresh_status(self):
+        self.poll_status()
+        self.refresh()
+        self.toast("Status refreshed")
+
     def refresh_chrome(self):
-        for key, (b, ic) in self.nav_btns.items():
-            on = key == self.view
-            setprop(b, "active", "true" if on else "false")
-            b.setIcon(icon(ic, "#FFFFFF" if on else "#BDBDBD", 19))
+        for key, b in self.nav_btns.items():
+            b.set_active(key == self.view)
             if key == "registry":
                 n = self.attention_count()
-                b.setText("  Machine Registry" + (f"      ● {n}" if n else ""))
+                b.set_badge(n)
+                tip = self._nav_tooltips.get(key, "")
+                b.set_tooltip(f"{self._nav_titles.get(key, 'Machine Registry')} · {n} need attention  ·  {tip.rsplit('  ·  ', 1)[-1]}" if n else tip)
+            else:
+                b.set_badge(0)
+                b.set_tooltip(self._nav_tooltips.get(key, ""))
+        self.brandmark.setPixmap(pix("logo", T["side_on_accent"], 20))
+        self.profile_arrow.setPixmap(pix("right", T["side_muted"], 15))
         ed = self.is_editor
-        self.avatar.setPixmap(pix("unlock" if ed else "lock", "#FFFFFF" if ed else "#A3A3A3", 19))
-        self.avatar.setStyleSheet("background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #FF6A00,stop:1 #FFB347);border-radius:10px;" if ed else "background:#262626;border-radius:10px;")
-        self.ed_title.setText("Editor mode" if ed else "Viewer mode")
-        self.ed_sub.setText(("Signed in as " + (self.user or EDITOR_USER)) if ed else "Read-only access")
-        self.ed_btn.setText("  " + ("Sign out" if ed else "Sign in"))
-        self.ed_btn.setIcon(icon("lock" if ed else "unlock", "#BDBDBD", 19))
-        self.ed_btn.setIconSize(QSize(19, 19))
+        self.avatar.setPixmap(pix("unlock" if ed else "lock", T["side_on_accent"] if ed else "#C7D2DF", 17))
+        self.avatar.setStyleSheet(f"background:{T['side_accent']};border-radius:9px;" if ed else "background:rgba(255,255,255,0.09);border-radius:9px;")
+        self.ed_title.setText("Editor" if ed else "Viewer")
+        self.ed_sub.setText((self.user or EDITOR_USER) if ed else "Read-only")
+        self.ed_btn.set_label("Sign out" if ed else "Sign in")
+        self.ed_btn.set_icon_name("lock" if ed else "key")
+        self.ed_btn.set_tooltip("Sign out of editor mode" if ed else "Sign in as editor")
+        self.appearance_btn.set_icon_name("sun" if self.theme == "dark" else "moon")
+        self.appearance_btn.set_meta("Dark" if self.theme == "dark" else "Light")
+        self.appearance_btn.set_tooltip(f"Appearance: {self.theme.title()} theme  ·  Ctrl+Shift+L")
+        self.collapse_btn.setIcon(icon("right" if self.sidebar_collapsed else "left", T["side_ink"], 16))
         titles = {k: t for k, t, _ in self.NAV}
-        self.crumb_t.setText(titles.get(self.view, ""))
+        self.crumb_t.setText("Shift overview" if self.view == "dashboard" else titles.get(self.view, ""))
+        self.clock_lab.setText(datetime.now().strftime("%H:%M"))
         self.theme_btn.setIcon(icon("sun" if self.theme == "dark" else "moon", T["ink2"], 19))
         self.theme_btn.setIconSize(QSize(19, 19))
+        self.handover_btn.setIcon(icon("handover", T["ink2"], 19))
+        self.handover_btn.setIconSize(QSize(19, 19))
+        self.palette_btn.setIcon(icon("command", T["ink2"], 19))
+        self.palette_btn.setIconSize(QSize(19, 19))
         ok = self.be.path.exists()
-        self.db_pill.setText(("●  Database connected" if ok else "●  Database missing"))
-        self.db_pill.setStyleSheet(f"border:1px solid {T['line']};border-radius:15px;padding:6px 12px;font-weight:600;background:{T['surface']};color:{'#059669' if ok else '#DC2626'};")
-        self.db_pill.setToolTip(str(self.be.path))
+        setprop(self.db_pill, "state", "ok" if ok else "bad")
+        self.db_pill.setText("Database live" if ok else "Database missing")
+        self.db_pill.setIcon(icon("database", T["st_run"] if ok else T["st_stop"], 15))
+        self.db_pill.setIconSize(QSize(15, 15))
+        self.db_pill.setToolTip(f"{self.be.path}\nClick for reconnect, open CSV or save")
         self.dirty_pill.setVisible(self.be.dirty or self.layout_dirty)
 
     def attention_count(self):
@@ -1588,7 +2311,7 @@ class MainWindow(QMainWindow):
         self.refresh_chrome()
         {"dashboard": self.build_dashboard, "registry": self.build_registry, "wizard": self.build_wizard,
          "knowledge": self.build_knowledge, "shift": self.build_shift, "telemetry": self.build_telemetry,
-         "tools": self.build_tools, "remote": self.build_remote, "scripts": self.build_scripts, "users": self.build_users}[self.view]()
+         "ews": self.build_ews, "tools": self.build_tools, "remote": self.build_remote, "scripts": self.build_scripts, "users": self.build_users}[self.view]()
 
     def poll_status(self):
         if QApplication.activeModalWidget() is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
@@ -1619,12 +2342,12 @@ class MainWindow(QMainWindow):
 
     def login_dialog(self):
         d = QDialog(self)
-        d.setWindowTitle("Sign in")
+        d.setWindowTitle("Sign in to Sentryx")
         d.setMinimumWidth(430)
         v = QVBoxLayout(d)
         v.setContentsMargins(26, 24, 26, 22)
         v.setSpacing(14)
-        v.addWidget(lab("Sign in", "h3"))
+        v.addWidget(lab("Sign in to Sentryx", "h3"))
         v.addWidget(lab("Sign in to unlock editing. Everything you change is recorded in the activity log under your name.", "muted", True))
         u = QLineEdit(str(self.settings.value("last_user", EDITOR_USER)))
         p = QLineEdit()
@@ -1731,7 +2454,167 @@ class MainWindow(QMainWindow):
                 self.toast(msg)
         return ok
 
-    # ═════════════════════════ DASHBOARD ═════════════════════════
+    # ═════════════════════════ SHIFT DESK / DASHBOARD ═════════════════════════
+    def _dash_counts(self, ms=None):
+        ms = self.lay["machines"] if ms is None else ms
+        counts = {k: 0 for k in ORDER}
+        for m in ms:
+            st = self.dstat(m["id"])
+            counts[st] = counts.get(st, 0) + 1
+        return counts
+
+    @staticmethod
+    def _fleet_health(counts, total):
+        return round(counts.get("Running", 0) * 100 / total) if total else 0
+
+    def _recent_activity(self, limit=6):
+        try:
+            return list(self.ex.activity.read(date.today(), max(limit * 3, 20)))[:limit]
+        except Exception:
+            return []
+
+    def _last_handover(self):
+        folder = self.be.path.parent / "Handovers"
+        if not folder.exists():
+            return None
+        try:
+            files = sorted(folder.glob("handover_*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            return None
+        return files[0].name if files else None
+
+    def handover_text(self):
+        now = datetime.now()
+        ms = list(self.lay.get("machines", []))
+        counts = self._dash_counts(ms)
+        total = len(ms)
+        health = self._fleet_health(counts, total)
+        flagged = sorted([m for m in ms if self.dstat(m["id"]) in ("Stopped", "Attention", "Maintenance")],
+                         key=lambda m: (self.dstat(m["id"]) != "Stopped", self.dstat(m["id"]) != "Attention", m.get("name", "")))
+        lines = ["SENTRYX · SHIFT HANDOVER",
+                 f"Generated {now.strftime('%Y-%m-%d %H:%M')} by {self.user or 'viewer'}", "",
+                 f"SHIFT · {now.strftime('%A, %d %B %Y')}"]
+        a = self.be.shift_assignment(now.date())
+        if a is None:
+            lines.append("Roster has no entry for this date.")
+        elif a[0] == "RD":
+            lines.append("Rest day — all groups are off.")
+        else:
+            lines.append(" · ".join(f"{n.title()} Group {g}" for n, g in zip(("Morning", "Night", "Off"), a)))
+        lines += ["", "FLEET",
+                  f"{total} machines · {counts['Running']} running · {counts['Stopped']} stopped · "
+                  f"{counts['Attention']} attention · {counts['Maintenance']} maintenance · {counts['Unknown']} unknown",
+                  f"Fleet health: {health}%"]
+        if flagged:
+            lines.append("Needs a look:")
+            for m in flagged:
+                st = self.dstat(m["id"])
+                why = self.be.machines.get(m["id"], {}).get("reason", "") if hasattr(self.be, "machines") else ""
+                lines.append(f"  - {m.get('name', m['id'])} ({m['id']}) · {st}" + (f" — {why}" if why else ""))
+        else:
+            lines.append("Needs a look: none — no stopped, attention or maintenance flags.")
+        lines += ["", "SERVICE NOTES / PINBOARD"]
+        notes = self.lay.get("notes", [])
+        if notes:
+            for n in notes[:8]:
+                title = str(n.get("title", "")).strip() or "Untitled note"
+                body = str(n.get("body", "")).strip().replace("\n", " ")
+                lines.append(f"  - {title}" + (f": {body[:140]}" if body else ""))
+        else:
+            lines.append("  No pinned notes.")
+        lines += ["", "TODAY'S ACTIVITY"]
+        acts = self._recent_activity(8)
+        if acts:
+            for e in acts:
+                t = str(e.get("t", ""))
+                detail = str(e.get("detail", "")).strip()
+                lines.append(f"  - {t[11:16] or t} {e.get('user', 'viewer')} · {e.get('action', '')}" + (f" — {detail[:100]}" if detail else ""))
+        else:
+            lines.append("  No activity recorded today.")
+        lines += ["", "LATEST KNOWLEDGE"]
+        rows = list(self.be.rows or [])
+        if rows:
+            for r in rows[-3:][::-1]:
+                lines.append(f"  - {r.get('title') or 'Untitled'} ({r.get('machine') or 'Any machine'} · {r.get('category') or 'General'})")
+        else:
+            lines.append("  No articles indexed yet.")
+        return "\n".join(lines)
+
+    def save_handover(self, text):
+        folder = self.be.path.parent / "Handovers"
+        folder.mkdir(parents=True, exist_ok=True)
+        base = "handover_" + datetime.now().strftime("%Y-%m-%d_%H%M")
+        p = folder / f"{base}.txt"
+        n = 2
+        while p.exists():
+            p = folder / f"{base}_{n}.txt"
+            n += 1
+        p.write_text(text.rstrip() + "\n", encoding="utf-8")
+        try:
+            self.ex.activity.log(self.user or "viewer", "Saved shift handover", p.name)
+        except Exception:
+            pass
+        return p
+
+    def copy_handover(self):
+        self.copy_text(self.handover_text(), "Shift handover copied to clipboard")
+
+    def open_handover(self):
+        text = self.handover_text()
+        ms = list(self.lay.get("machines", []))
+        counts = self._dash_counts(ms)
+        total = len(ms)
+        health = self._fleet_health(counts, total)
+        flagged = counts["Stopped"] + counts["Attention"] + counts["Maintenance"]
+        d = QDialog(self)
+        d.setObjectName("handover")
+        d.setWindowTitle("Shift overview & handover")
+        d.resize(760, 720)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(28, 24, 28, 24)
+        v.setSpacing(12)
+        v.addWidget(lab("SENTRYX · SHIFT OVERVIEW", "eyebrow"))
+        v.addWidget(lab("Hand the floor over clearly", "h1"))
+        v.addWidget(lab("One snapshot for the next operator: fleet heartbeat, today's roster, open notes and the activity trail. Copy it into a chat or save it with the database.", "muted", True))
+        pills = QHBoxLayout()
+        pills.setSpacing(8)
+        for t in (f"FLEET HEALTH {health}%", f"RUNNING {counts['Running']} / {total}", f"NEEDS A LOOK {flagged}",
+                  f"PINNED NOTES {len(self.lay.get('notes', []))}"):
+            pills.addWidget(lab(t, "pill"))
+        pills.addStretch(1)
+        v.addLayout(pills)
+        edit = QPlainTextEdit()
+        edit.setObjectName("handovertext")
+        edit.setReadOnly(True)
+        edit.setPlainText(text)
+        edit.setMinimumHeight(340)
+        v.addWidget(edit, 1)
+        self.handover_status = lab("", "faint")
+        v.addWidget(self.handover_status)
+
+        def do_copy():
+            QApplication.clipboard().setText(edit.toPlainText())
+            self.handover_status.setText("Copied to clipboard.")
+            self.toast("Shift handover copied to clipboard")
+
+        def do_save():
+            try:
+                p = self.save_handover(edit.toPlainText())
+            except OSError as e:
+                self.handover_status.setText(f"Could not save: {e}")
+                self.toast("Could not save handover", True)
+                return
+            self.handover_status.setText(f"Saved {p}")
+            self.toast(f"Handover saved · {p.name}")
+
+        row = QHBoxLayout()
+        row.addWidget(btn("Copy text", "copy", "gh", do_copy))
+        row.addStretch(1)
+        row.addWidget(btn("Close", None, None, d.reject))
+        row.addWidget(btn("Save handover", "save", "pri", do_save))
+        v.addLayout(row)
+        d.exec()
+
     def kpi(self, ic, col, soft, label, value, sub):
         f, v = card(10, (20, 18, 20, 18))
         top = QHBoxLayout()
@@ -1743,7 +2626,210 @@ class MainWindow(QMainWindow):
         v.addWidget(lab(sub, "faint"))
         return f
 
+    def _stat_cell(self, label, value, sub, value_color=None):
+        w = QWidget()
+        h = QVBoxLayout(w)
+        h.setContentsMargins(24, 2, 22, 2)
+        h.setSpacing(2)
+        h.addWidget(lab(label, "kpin"))
+        val = lab(value, "kpiv")
+        if value_color:
+            val.setStyleSheet(f"color:{value_color};")
+        h.addWidget(val)
+        h.addWidget(lab(sub, "faint"))
+        return w
+
+    def _quick_jump(self, text, ic, cb):
+        b = btn(text, ic, "row", cb)
+        b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        return b
+
+    EWS_META = {"ok": ("OK", "#2FC295", "ok_soft"), "warn": ("Warning", "#F2A93B", "att_soft"),
+                "crit": ("Critical", "#EF5B5B", "bad_soft"), "error": ("Error", "#EF5B5B", "bad_soft"),
+                "unknown": ("No data", "#8FA1B3", "unk_soft")}
+
+    def dash_greeting(self):
+        hour = datetime.now().hour
+        greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        return f"{greet}, {(self.user or 'guest').strip()}"
+
+    def set_dash_view(self, key):
+        self.dash_view = key
+        self.refresh()
+
+    def _board_card(self, ic, col, soft, title, sub, chip_text="", cb=None, value=None, chip_col=None, chip_soft=None):
+        f = ClickFrame()
+        f.setObjectName("cardflat")
+        f.setCursor(Qt.CursorShape.PointingHandCursor)
+        v = QVBoxLayout(f)
+        v.setContentsMargins(12, 10, 12, 10)
+        v.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(9)
+        top.addWidget(bubble(ic, col, soft, 30, 15), 0, Qt.AlignmentFlag.AlignTop)
+        tl = QVBoxLayout()
+        tl.setSpacing(1)
+        t = lab(title, None, True)
+        t.setStyleSheet("font-weight:700;")
+        tl.addWidget(t)
+        if sub:
+            tl.addWidget(lab(sub, "faint", True))
+        top.addLayout(tl, 1)
+        v.addLayout(top)
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        if value is not None:
+            foot.addWidget(lab(str(value), None))
+        foot.addStretch(1)
+        if chip_text:
+            cc, cs = chip_col or col, chip_soft or soft
+            cs = T.get(cs, cs)
+            pill = QLabel(chip_text)
+            pill.setStyleSheet(f"background:{cs};color:{cc};border-radius:10px;padding:2px 9px;font-weight:600;font-size:11px;")
+            pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            foot.addWidget(pill)
+        v.addLayout(foot)
+        if cb:
+            f.clicked.connect(lambda _=False: cb())
+        return f
+
     def build_dashboard(self):
+        if self.dash_view == "overview":
+            self.build_dashboard_overview()
+        else:
+            self.build_dashboard_board()
+
+    def build_dashboard_board(self):
+        page = self.pages["dashboard"]
+        lay = page.reset()
+        be, ms = self.be, self.lay["machines"]
+        results = [r for r in self.ex.ews.sorted_results() if isinstance(r, dict)]
+        for w in be.warnings:
+            lay.addWidget(lab("⚠  " + w, "warn", True))
+        acts = []
+        if not be.path.exists() and (be.path.parent / "AVI_Database_TEMPLATE.csv").exists():
+            acts.append(btn("Create database from template", "db", "pri", self.create_template))
+        acts.append(segment([("board", "Board", "dashboard"), ("overview", "Overview", "layers")], self.dash_view, self.set_dash_view))
+        acts.append(btn("Run EWS checks", "play", None, self.ews_run_all))
+        page_header(lay, self.dash_greeting(), "Here’s what is happening on the production floor right now.", acts)
+
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        lay.addLayout(body)
+        cols = QHBoxLayout()
+        cols.setSpacing(12)
+        todo, doing, done = [], [], []
+        for m in ms:
+            st = self.dstat(m["id"])
+            c, ic, softk = ST.get(st, ST["Unknown"])
+            reason = (self.status.get(m["id"]) or {}).get("reason", "")
+            item = dict(ic=ic, col=c, soft=T[softk], title=m["name"], sub=f"{m['id']} · {reason or st}",
+                        chip_text=st, chip_col=status_ink(st), chip_soft=softk, cb=lambda mid=m["id"]: self.machine_dialog(mid))
+            if st in ("Stopped", "Attention"):
+                todo.append(item)
+            elif st == "Maintenance":
+                doing.append(item)
+            elif st == "Running":
+                done.append(item)
+        for r in results:
+            label, c, softk = self.EWS_META.get(r.get("state"), self.EWS_META["unknown"])
+            item = dict(ic="disk" if r.get("kind") == "storage" else "shield", col=c, soft=T[softk],
+                        title=str(r.get("name") or "Monitor"), sub=str(r.get("message") or "Early warning monitor")[:70],
+                        value=self.ex.ews.format_value(r), chip_text=f"EWS {label}", chip_col=c, chip_soft=softk,
+                        cb=lambda: self.go("ews"))
+            if r.get("state") in ("crit", "error"):
+                todo.insert(0, item)
+            elif r.get("state") == "warn":
+                doing.append(item)
+            elif r.get("state") == "ok":
+                done.append(item)
+        for n in self.lay["notes"][:3]:
+            todo.append(dict(ic="pin", col=T["brand"], soft=T["brand_soft"], title=n.get("title") or "Pinned note",
+                             sub=(n.get("body") or "Pinned note for the production team")[:72], chip_text="Pinned",
+                             chip_col=T["brand"], chip_soft=T["brand_soft"], cb=self.notes_dialog))
+
+        def column(title, items, add_cb=None):
+            f = QFrame()
+            f.setObjectName("card")
+            v = QVBoxLayout(f)
+            v.setContentsMargins(12, 12, 12, 12)
+            v.setSpacing(8)
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            ht = lab(title, None)
+            ht.setStyleSheet("font-weight:700;font-size:13px;")
+            head.addWidget(ht)
+            cnt = lab(str(len(items)), None)
+            cnt.setStyleSheet(f"background:{T['surface2']};color:{T['ink2']};border-radius:9px;padding:1px 8px;font-weight:700;font-size:11px;")
+            head.addWidget(cnt)
+            head.addStretch(1)
+            v.addLayout(head)
+            for it in items[:5]:
+                v.addWidget(self._board_card(**it))
+            if len(items) > 5:
+                v.addWidget(lab(f"+ {len(items) - 5} more", "faint"))
+            if add_cb is not None:
+                v.addWidget(btn("Add task", "plus", "gh", add_cb))
+            v.addStretch(1)
+            return f
+
+        cols.addWidget(column("To do", todo, lambda: self.note_dialog(None)), 1)
+        cols.addWidget(column("Doing", doing), 1)
+        cols.addWidget(column("Done", done), 1)
+        body.addLayout(cols, 3)
+
+        # right panel: EWS early-warning feed styled like the reference assistant panel
+        ew = QFrame()
+        ew.setObjectName("card")
+        ew.setMinimumWidth(330)
+        ew.setMaximumWidth(400)
+        ev = QVBoxLayout(ew)
+        ev.setContentsMargins(16, 14, 16, 14)
+        ev.setSpacing(10)
+        eh = QHBoxLayout()
+        eh.addWidget(bubble("shield", T["brand"], T["brand_soft"], 32, 16))
+        tl = QVBoxLayout()
+        tl.setSpacing(0)
+        h = lab("Sentryx EWS", None)
+        h.setStyleSheet("font-weight:700;font-size:14px;")
+        tl.addWidget(h)
+        tl.addWidget(lab("Early warning · storage & scripts", "faint"))
+        eh.addLayout(tl, 1)
+        ev.addLayout(eh)
+        ev.addWidget(lab("EWS AGENT", "eyebrow"))
+        greet = QLabel(f"{self.dash_greeting()} — here is your early-warning brief.")
+        greet.setWordWrap(True)
+        greet.setStyleSheet(f"background:{T['brand']};color:{T['on_brand']};border-radius:12px;padding:9px 12px;font-weight:600;")
+        ev.addWidget(greet, 0, Qt.AlignmentFlag.AlignRight)
+        counts = {k: 0 for k in ORDER}
+        for m in ms:
+            st = self.dstat(m["id"])
+            counts[st] = counts.get(st, 0) + 1
+        bad = sum(1 for r in results if r.get("state") in ("crit", "warn", "error"))
+        storage_n = sum(1 for r in results if r.get("kind") == "storage")
+        open_w = [r for r in results if r.get("state") in ("crit", "warn", "error")]
+        warn_lines = "<br>".join(
+            f"• {html.escape(str(r.get('name') or 'Monitor'))} — {self.EWS_META.get(r.get('state'), ('?',))[0]} ({html.escape(self.ex.ews.format_value(r))})"
+            for r in open_w[:5])
+        brief = QLabel(
+            f"<p style='margin:0 0 6px 0'>{len(ms)} machines tracked · {counts['Running']} running · "
+            f"{counts['Stopped'] + counts['Attention'] + counts['Maintenance']} need attention.</p>"
+            f"<p style='margin:0 0 6px 0'>{len(results)} EWS monitors — {storage_n} storage, "
+            f"{len(results) - storage_n} script — with <b>{bad}</b> open warning{'s' if bad != 1 else ''}.</p>"
+            + (f"<p style='margin:0'>Top warnings:<br>{warn_lines}</p>" if open_w else
+               "<p style='margin:0'>All monitors are clear. Nothing needs your eye right now.</p>"))
+        brief.setWordWrap(True)
+        brief.setTextFormat(Qt.TextFormat.RichText)
+        brief.setStyleSheet(f"background:{T['surface2']};color:{T['ink']};border-radius:12px;padding:10px 12px;font-size:12.5px;")
+        ev.addWidget(brief)
+        if not results:
+            ev.addWidget(lab("No EWS checks recorded yet. Add a storage monitor or drop a .ps1 into EWS/Scripts, then run checks — no app update needed.", "faint", True))
+        ev.addStretch(1)
+        ev.addWidget(btn("Open EWS", "shield", "gh", lambda: self.go("ews")))
+        ev.addWidget(btn("Run EWS checks", "play", "pri", self.ews_run_all))
+        body.addWidget(ew, 1)
+
+    def build_dashboard_overview(self):
         page = self.pages["dashboard"]
         lay = page.reset()
         be, ms = self.be, self.lay["machines"]
@@ -1751,13 +2837,13 @@ class MainWindow(QMainWindow):
         for m in ms:
             counts[self.dstat(m["id"])] += 1
         att = counts["Stopped"] + counts["Attention"] + counts["Maintenance"]
-        hour = datetime.now().hour
-        greet = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        greet = self.dash_greeting()
         for w in be.warnings:
             lay.addWidget(lab("⚠  " + w, "warn", True))
         acts = []
         if not be.path.exists() and (be.path.parent / "AVI_Database_TEMPLATE.csv").exists():
             acts.append(btn("Create database from template", "db", "pri", self.create_template))
+        acts.append(segment([("board", "Board", "dashboard"), ("overview", "Overview", "layers")], self.dash_view, self.set_dash_view))
         acts.append(btn("Open floor planner", "cpu", None, lambda: self.go("registry")))
         page_header(lay, greet, "Here’s what is happening on the production floor right now.", acts)
         k = QHBoxLayout()
@@ -1905,34 +2991,6 @@ class MainWindow(QMainWindow):
         t.setStyleSheet("font-weight:700;")
         v.addWidget(t)
         v.addWidget(lab(sub, "faint", True, Qt.AlignmentFlag.AlignCenter))
-        return w
-
-    def shift_cards(self, a):
-        w = QWidget()
-        if not a:
-            v = QVBoxLayout(w)
-            v.addWidget(self.empty("calendar", "No roster", "Only the supplied 2026 roster is supported."))
-            return w
-        if a[0] == "RD":
-            v = QVBoxLayout(w)
-            v.addWidget(self.empty("sun", "Rest day", "All three groups (1, 2, 3) are off.", "#10B981"))
-            return w
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(10)
-        for (name, ic), g in zip((("MORNING", "sun"), ("NIGHT", "moon"), ("OFF", "clock")), a):
-            f, v = card(4, (14, 12, 14, 12), flat=True)
-            r = QHBoxLayout()
-            i = QLabel()
-            i.setPixmap(pix(ic, T["ink3"], 14))
-            r.addWidget(i)
-            r.addWidget(lab(name, "faint"))
-            r.addStretch(1)
-            v.addLayout(r)
-            gl = lab(f"Group {g}")
-            gl.setStyleSheet("font-size:20px;font-weight:700;")
-            v.addWidget(gl)
-            h.addWidget(f)
         return w
 
     def note_dialog(self, i):
@@ -2353,6 +3411,7 @@ class MainWindow(QMainWindow):
             v.addWidget(lab(W["done"]["text"], "muted", True, Qt.AlignmentFlag.AlignCenter))
             br = QHBoxLayout()
             br.addStretch(1)
+            br.addWidget(btn("Copy outcome", "copy", None, self.wiz_copy))
             br.addWidget(btn("Start over", "undo", None, self.wiz_restart))
             br.addWidget(btn("Save as knowledge record", "save", "pri", self.wiz_save))
             br.addStretch(1)
@@ -2589,6 +3648,7 @@ class MainWindow(QMainWindow):
             self.kb_prev.setHtml(f"<div style='color:{T['ink3']};text-align:center;margin-top:80px'><h3>Select an article</h3>Click a row to read its symptoms and recommended solution.</div>")
             return
         self.kb_prev.setHtml(self.article_html(self.be.rows[i]))
+        self.kb_actions.addWidget(btn("Copy", "copy", None, self.copy_article))
         if self.is_editor:
             self.kb_actions.addWidget(btn("Edit", "pencil", "pri", self.kb_edit))
             self.kb_actions.addWidget(btn("Attachment", "clip", None, lambda: self.attach_add(self.be.rows[i]["id"])))
@@ -2707,10 +3767,72 @@ class MainWindow(QMainWindow):
         d.exec()
 
     # ═════════════════════════ SHIFT CALENDAR ═════════════════════════
+    def _shift_parts(self, a, g, s):
+        if not a:
+            return [] if (g == "all" and s == "all") else None
+        if a[0] == "RD":
+            return [("RD", None, None)] if s in ("all", "rd") else None
+        if s == "rd":
+            return None
+        parts = (("M", "#F59E0B", f"Group {a[0]}", "M"), ("N", "#FAFAFA", f"Group {a[1]}", "N"), ("–", "#94A3B8", f"Off {a[2]}", "off"))
+        if g == "all":
+            if s == "all":
+                return parts
+            return [p for p in parts if p[3] == s]
+        for i, p in enumerate(parts):
+            if str(a[i]) == g:
+                return [p] if s in ("all", p[3]) else None
+        return None
+
+    def shift_cards(self, a, g="all", s="all"):
+        w = QWidget()
+        if not a:
+            v = QVBoxLayout(w)
+            v.addWidget(self.empty("calendar", "No roster", "Only the supplied 2026 roster is supported."))
+            return w
+        matched = self._shift_parts(a, g, s)
+        if not matched:
+            v = QVBoxLayout(w)
+            v.addWidget(self.empty("calendar", "No groups match", "Clear the filter or pick another day."))
+            return w
+        if a[0] == "RD":
+            v = QVBoxLayout(w)
+            v.addWidget(self.empty("sun", "Rest day", "All three groups (1, 2, 3) are off.", "#10B981"))
+            return w
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(10)
+        slots = ("M", "N", "off")
+        keep = [slots.index(p[3]) for p in matched]
+        for (name, ic), idx in zip((("MORNING", "sun"), ("NIGHT", "moon"), ("OFF", "clock")), keep):
+            g_ = a[idx]
+            f, v = card(4, (14, 12, 14, 12), flat=True)
+            r = QHBoxLayout()
+            i = QLabel()
+            i.setPixmap(pix(ic, T["ink3"], 14))
+            r.addWidget(i)
+            r.addWidget(lab(name, "faint"))
+            r.addStretch(1)
+            v.addLayout(r)
+            gl = lab(f"Group {g_}")
+            gl.setStyleSheet("font-size:20px;font-weight:700;")
+            v.addWidget(gl)
+            h.addWidget(f)
+        return w
+
+    def shift_filter_changed(self, key, value):
+        self.shift[key] = value
+        self.refresh()
+
+    def shift_clear_filters(self):
+        self.shift.update(g="all", s="all")
+        self.refresh()
+
     def build_shift(self):
         page = self.pages["shift"]
         lay = page.reset()
         S = self.shift
+        fg, fs = S.get("g", "all"), S.get("s", "all")
         mt = lab(f"{MONTHS[S['m'] - 1]} {S['y']}", None, False, Qt.AlignmentFlag.AlignCenter)
         mt.setStyleSheet("font-size:16px;font-weight:700;")
         mt.setMinimumWidth(170)
@@ -2718,6 +3840,31 @@ class MainWindow(QMainWindow):
         page_header(lay, "Shift calendar", "2026 shift roster · all groups shown equally · M = Morning · N = Night (graveyard)", acts)
         data = self.be.shift_month(S["y"], S["m"])
         cells = [c for wk in data["weeks"] for c in wk]
+        matches = [c for c in cells if c["inMonth"] and self._shift_parts(c["assignment"], fg, fs)]
+        fb, fv = card(6, (14, 10, 14, 10))
+        fr = QHBoxLayout()
+        fr.setSpacing(10)
+        fr.addWidget(lab("FILTERS", "sect"))
+        gb = QComboBox()
+        for label, val in (("All groups", "all"), ("Group 1", "1"), ("Group 2", "2"), ("Group 3", "3")):
+            gb.addItem(label, val)
+        gb.setCurrentIndex(max(0, gb.findData(fg)))
+        gb.currentIndexChanged.connect(lambda _: self.shift_filter_changed("g", gb.currentData()))
+        fr.addWidget(lab("Group", "muted"))
+        fr.addWidget(gb)
+        sb = QComboBox()
+        for label, val in (("All shifts", "all"), ("Morning", "M"), ("Night", "N"), ("Off", "off"), ("Rest day", "rd")):
+            sb.addItem(label, val)
+        sb.setCurrentIndex(max(0, sb.findData(fs)))
+        sb.currentIndexChanged.connect(lambda _: self.shift_filter_changed("s", sb.currentData()))
+        fr.addWidget(lab("Shift", "muted"))
+        fr.addWidget(sb)
+        fr.addStretch(1)
+        if fg != "all" or fs != "all":
+            fr.addWidget(lab(f"{len(matches)} matching day{'s' if len(matches) != 1 else ''} this month", "muted"))
+            fr.addWidget(btn("Clear filters", None, None, self.shift_clear_filters))
+        fv.addLayout(fr)
+        lay.addWidget(fb)
         sel_iso = f"{S['y']:04d}-{S['m']:02d}-{S['d']:02d}"
         sc = next((c for c in cells if c["date"] == sel_iso), None)
         f, v = card(8)
@@ -2728,7 +3875,7 @@ class MainWindow(QMainWindow):
         dl.setStyleSheet("font-size:19px;font-weight:700;")
         col.addWidget(dl)
         r.addLayout(col)
-        r.addWidget(self.shift_cards(sc["assignment"] if sc else None), 1)
+        r.addWidget(self.shift_cards(sc["assignment"] if sc else None, fg, fs), 1)
         v.addLayout(r)
         lay.addWidget(f)
         g = QGridLayout()
@@ -2738,10 +3885,14 @@ class MainWindow(QMainWindow):
             g.setColumnStretch(c, 1)
         today_iso = date.today().isoformat()
         for n, c in enumerate(cells):
+            a = c["assignment"]
+            parts = self._shift_parts(a, fg, fs)
+            hidden = parts is None
             cell = ClickFrame()
             cell.setObjectName("day")
             cell.setProperty("sel", "true" if c["date"] == sel_iso else "false")
             cell.setProperty("out", "false" if c["inMonth"] else "true")
+            cell.setProperty("dim", "true" if hidden else "false")
             cell.setCursor(Qt.CursorShape.PointingHandCursor)
             cell.setMinimumHeight(104)
             cv = QVBoxLayout(cell)
@@ -2755,8 +3906,9 @@ class MainWindow(QMainWindow):
             else:
                 num.setStyleSheet(f"font-weight:700;color:{T['ink'] if c['inMonth'] else T['ink3']};")
             cv.addWidget(num)
-            a = c["assignment"]
-            if not a:
+            if hidden:
+                cv.addWidget(lab("—", "faint"))
+            elif not a:
                 cv.addWidget(lab("No roster", "faint"))
             elif a[0] == "RD":
                 rd = lab("REST DAY", None, False, Qt.AlignmentFlag.AlignCenter)
@@ -2764,7 +3916,7 @@ class MainWindow(QMainWindow):
                 cv.addStretch(1)
                 cv.addWidget(rd)
             else:
-                for badge, col, txt in (("M", "#F59E0B", f"Group {a[0]}"), ("N", "#FAFAFA", f"Group {a[1]}"), ("–", "#94A3B8", f"Off {a[2]}")):
+                for badge, col, txt, _slot in parts:
                     rr = QHBoxLayout()
                     rr.setSpacing(6)
                     b = QLabel(badge)
@@ -3118,6 +4270,301 @@ class MainWindow(QMainWindow):
         lay.addStretch(1)
 
     # ═════════════════════════ TOOLS LAUNCHER ═════════════════════════
+    # ═════════════════════════ EARLY WARNING SYSTEM ═════════════════════════
+    def ews_run_all(self):
+        ok, rows = self.run(self.ex.ews.check_all, audit=False)
+        if ok:
+            rows = rows or []
+            bad = sum(1 for r in rows if r.get("state") in ("crit", "warn", "error"))
+            self.audit("EWS checks run", f"{len(rows)} monitors · {bad} warning(s)")
+            self.toast(f"EWS checks complete — {bad} warning{'s' if bad != 1 else ''}")
+            self.refresh()
+
+    def ews_run_one(self, mid):
+        ok, r = self.run(self.ex.ews.run_monitor, mid, audit=False)
+        if ok:
+            self.audit("EWS monitor run", f"{r.get('name', mid)} · {r.get('state')}")
+            self.toast(f"{r.get('name', mid)}: {r.get('state')}")
+            self.refresh()
+
+    def ews_open_scripts(self):
+        d = self.ex.ews.scripts_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(d)))
+        except OSError as exc:
+            self.toast(str(exc), True)
+
+    def ews_monitor_dialog(self, existing=None):
+        if not self.need_editor():
+            return
+        ews = self.ex.ews
+        if existing and existing.get("discovered"):
+            QMessageBox.information(self, "Script monitor",
+                                    f"“{existing['name']}” is defined by {Path(existing['script']).name} in EWS/Scripts.\n\n"
+                                    "Edit the # EWS-NAME, EWS-UNIT, EWS-WARN, EWS-CRIT and EWS-DIR header comments in that "
+                                    "script to change it, or remove the .ps1 file to remove the monitor.")
+            return
+        ex = existing or {}
+        d = QDialog(self)
+        d.setWindowTitle("Edit EWS monitor" if existing else "Add EWS monitor")
+        d.setMinimumWidth(520)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(26, 24, 26, 22)
+        v.setSpacing(11)
+        v.addWidget(lab("Edit EWS monitor" if existing else "Add EWS monitor", "h3"))
+        v.addWidget(lab("Saved in EWS/Monitors.json and picked up immediately — no app update needed.", "faint", True))
+        name = QLineEdit(ex.get("name", ""))
+        v.addLayout(field("Monitor name", name))
+        kind = QComboBox()
+        kind.addItem("Storage path (disk or folder usage over time)", "storage")
+        kind.addItem("PowerShell script (.ps1)", "ps1")
+        if ex.get("kind") == "ps1":
+            kind.setCurrentIndex(1)
+        v.addLayout(field("Type", kind))
+        def row_field(text, widget):
+            box = QWidget()
+            bv = QVBoxLayout(box)
+            bv.setContentsMargins(0, 0, 0, 0)
+            bv.setSpacing(5)
+            bv.addLayout(field(text, widget))
+            return box
+
+        path = QLineEdit(ex.get("path", ""))
+        path_btn = btn("Browse", "folder", "gh", lambda: self._ews_pick_dir(path))
+        path_wrap = QWidget()
+        pw = QHBoxLayout(path_wrap)
+        pw.setContentsMargins(0, 0, 0, 0)
+        pw.addWidget(path, 1)
+        pw.addWidget(path_btn)
+        path_box = row_field("Folder or drive to track", path_wrap)
+        v.addWidget(path_box)
+        measure = QComboBox()
+        for k, (lbl, unit, direction_, warn, crit) in ews.MEASURES.items():
+            measure.addItem(f"{lbl} ({unit})", k)
+        if ex.get("measure"):
+            i = measure.findData(ex["measure"])
+            if i >= 0:
+                measure.setCurrentIndex(i)
+        measure_box = row_field("Storage measure", measure)
+        v.addWidget(measure_box)
+        scr = QLineEdit(ex.get("script", ""))
+        scr_btn = btn("Browse", "file", "gh", lambda: self._ews_pick_script(scr))
+        scr_wrap = QWidget()
+        sw = QHBoxLayout(scr_wrap)
+        sw.setContentsMargins(0, 0, 0, 0)
+        sw.addWidget(scr, 1)
+        sw.addWidget(scr_btn)
+        scr_box = row_field("PowerShell monitoring script", scr_wrap)
+        v.addWidget(scr_box)
+        th = QHBoxLayout()
+        th.setSpacing(10)
+        warn, crit = QLineEdit("" if ex.get("warn") is None else f"{ex['warn']:g}"), QLineEdit("" if ex.get("crit") is None else f"{ex['crit']:g}")
+        th.addLayout(field("Warn when value reaches", warn), 1)
+        th.addLayout(field("Critical when value reaches", crit), 1)
+        v.addLayout(th)
+        direction = QComboBox()
+        direction.addItem("Higher is worse (usage, folder size)", "above")
+        direction.addItem("Lower is worse (free space, free %)", "below")
+        if ex.get("direction") == "below":
+            direction.setCurrentIndex(1)
+        direction_box = row_field("Script threshold direction (ignored by storage measures)", direction)
+        v.addWidget(direction_box)
+        note = QLineEdit(ex.get("note", ""))
+        v.addLayout(field("Note (optional)", note))
+        enabled = QCheckBox("Monitor is enabled")
+        enabled.setChecked(bool(ex.get("enabled", True)))
+        v.addWidget(enabled)
+
+        def sync_kind():
+            is_storage = kind.currentData() == "storage"
+            path_box.setVisible(is_storage)
+            measure_box.setVisible(is_storage)
+            scr_box.setVisible(not is_storage)
+            direction_box.setVisible(not is_storage)
+        kind.currentIndexChanged.connect(sync_kind)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(btn("Cancel", None, None, d.reject))
+        go = btn("Save monitor", "check", "pri")
+        go.setDefault(True)
+        row.addWidget(go)
+        v.addLayout(row)
+
+        def accept():
+            data = dict(name=name.text(), kind=kind.currentData(), path=path.text(), measure=measure.currentData(),
+                        script=scr.text(), warn=warn.text(), crit=crit.text(), direction=direction.currentData(),
+                        note=note.text(), enabled=enabled.isChecked())
+            if existing:
+                ok, _ = self.run(ews.update_monitor, existing["id"], data, audit=False)
+            else:
+                ok, _ = self.run(ews.add_monitor, data, audit=False)
+            if ok:
+                self.audit("EWS monitor " + ("updated" if existing else "added"), data["name"])
+                self.toast("EWS monitor saved")
+                d.accept()
+                self.refresh()
+        go.clicked.connect(accept)
+        sync_kind()
+        name.setFocus()
+        d.exec()
+
+    def _ews_pick_dir(self, edit):
+        p = QFileDialog.getExistingDirectory(self, "Choose a folder or drive to track")
+        if p:
+            edit.setText(p)
+
+    def _ews_pick_script(self, edit):
+        start = str(self.ex.ews.scripts_dir() if self.ex.ews.scripts_dir().exists() else Path.home())
+        p, _ = QFileDialog.getOpenFileName(self, "Choose a PowerShell monitoring script", start, "PowerShell scripts (*.ps1)")
+        if p:
+            edit.setText(p)
+
+    def ews_remove_monitor(self, m):
+        if not self.need_editor():
+            return
+        if QMessageBox.question(self, "Remove monitor", f"Remove EWS monitor “{m['name']}”?\n\nIts stored history stays in EWS/Storage.") != QMessageBox.StandardButton.Yes:
+            return
+        ok, _ = self.run(self.ex.ews.remove_monitor, m["id"], audit=False)
+        if ok:
+            self.audit("EWS monitor removed", m["name"])
+            self.toast("EWS monitor removed")
+            self.refresh()
+
+    def ews_add_script_file(self):
+        if not self.need_editor():
+            return
+        start = str(self.ex.ews.scripts_dir() if self.ex.ews.scripts_dir().exists() else Path.home())
+        p, _ = QFileDialog.getOpenFileName(self, "Add a .ps1 monitoring script", start, "PowerShell scripts (*.ps1);;All files (*.*)")
+        if not p:
+            return
+        ok, dest = self.run(self.ex.ews.add_script, p, audit=False)
+        if ok:
+            self.audit("EWS script added", Path(dest).name)
+            self.toast(f"Script added — {Path(dest).name} is now an EWS monitor")
+            self.refresh()
+
+    def ews_new_script_dialog(self):
+        if not self.need_editor():
+            return
+        v = self.form_dialog("New EWS monitoring script",
+                             "Writes a ready-to-edit .ps1 into EWS/Scripts. It shows up as an EWS monitor automatically — no app update needed.",
+                             [("name", "Script name (no .ps1 needed)", False, ""), ("synopsis", "What should it measure?", False, "")],
+                             "Create script", "plus")
+        if v:
+            ok, dest = self.run(self.ex.ews.create_script, v["name"], v["synopsis"], audit=False)
+            if ok:
+                self.audit("EWS script created", Path(dest).name)
+                self.toast(f"Created {Path(dest).name} in EWS/Scripts")
+                self.ews_open_scripts()
+                self.refresh()
+
+    def build_ews(self):
+        page = self.pages["ews"]
+        lay = page.reset()
+        ews = self.ex.ews
+        monitors = ews.monitors()
+        results = ews.last_results()
+        rows = ews.sorted_results(results)
+        bad = sum(1 for r in rows if r.get("state") in ("crit", "warn", "error"))
+        crit = sum(1 for r in rows if r.get("state") == "crit")
+        storage_n = sum(1 for m in monitors if m["kind"] == "storage")
+        acts = [btn("Run all checks", "play", "pri", self.ews_run_all),
+                btn("Add monitor", "plus", None, lambda: self.ews_monitor_dialog(None)),
+                btn("Add .ps1", "terminal", "gh", self.ews_add_script_file),
+                btn("New script", "file", "gh", self.ews_new_script_dialog)]
+        page_header(lay, "Early Warning System",
+                    "Storage tracking and monitoring scripts that warn you before a machine goes down.", acts)
+        kg = QHBoxLayout()
+        kg.setSpacing(14)
+        kg.addWidget(self.kpi("shield", T["brand"], T["brand_soft"], "EWS monitors", len(monitors), f"{storage_n} storage · {len(monitors) - storage_n} script"), 1)
+        kg.addWidget(self.kpi("alert", "#EF5B5B" if bad else T["brand"], T["bad_soft"] if bad else T["brand_soft"], "Open warnings", bad, f"{crit} critical"), 1)
+        kg.addWidget(self.kpi("disk", "#F2A93B", T["att_soft"], "Storage samples", sum(len(ews.history(m["id"], 500)) for m in monitors if m["kind"] == "storage"), "Recorded over time in EWS/Storage"), 1)
+        lay.addLayout(kg)
+        if not monitors:
+            f, v = card()
+            v.addWidget(self.empty("shield", "No EWS monitors yet", "Add a storage path or drop a .ps1 script into EWS/Scripts — both appear here automatically."))
+            v.addWidget(btn("Add storage monitor", "plus", "pri", lambda: self.ews_monitor_dialog(None)), 0, Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(f)
+        for m in monitors:
+            r = results.get(m["id"], {})
+            state = r.get("state", "unknown")
+            label, c, softk = self.EWS_META.get(state, self.EWS_META["unknown"])
+            f, v = card(10, (16, 12, 16, 12))
+            top = QHBoxLayout()
+            top.setSpacing(12)
+            top.addWidget(bubble("disk" if m["kind"] == "storage" else "shield", c, T[softk], 40, 20))
+            tl = QVBoxLayout()
+            tl.setSpacing(2)
+            t = lab(m["name"], None, True)
+            t.setStyleSheet("font-weight:700;font-size:13.5px;")
+            tl.addWidget(t)
+            if m["kind"] == "storage":
+                ml = ews.MEASURES.get(m.get("measure"), ("",))
+                desc = f"Storage · {m.get('path')} · {ml[0]} · warn {m.get('warn')} / crit {m.get('crit')}"
+            else:
+                desc = f"PowerShell script · {Path(m.get('script', '')).name}"
+                if m.get("warn") is not None or m.get("crit") is not None:
+                    desc += f" · warn {m.get('warn') if m.get('warn') is not None else '—'} / crit {m.get('crit') if m.get('crit') is not None else '—'} ({m.get('direction', 'above')})"
+            tl.addWidget(lab(desc, "faint", True))
+            if r.get("message"):
+                tl.addWidget(lab(r["message"], "muted", True))
+            top.addLayout(tl, 1)
+            if m["kind"] == "storage":
+                hist = [h["v"] for h in ews.history(m["id"], 30)]
+                top.addWidget(Sparkline(hist, c), 0, Qt.AlignmentFlag.AlignVCenter)
+            vv = QVBoxLayout()
+            vv.setSpacing(2)
+            val = lab(ews.format_value(r) if r else "—", None, False, Qt.AlignmentFlag.AlignRight)
+            val.setStyleSheet(f"font-weight:800;font-size:20px;color:{c};")
+            vv.addWidget(val)
+            pill = QLabel(f"●  {label}")
+            pill.setStyleSheet(f"background:{T[softk]};color:{c};border-radius:11px;padding:3px 10px;font-weight:600;font-size:12px;")
+            pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            vv.addWidget(pill, 0, Qt.AlignmentFlag.AlignRight)
+            top.addLayout(vv)
+            top.addWidget(iconbtn("play", lambda mid=m["id"]: self.ews_run_one(mid), "gh", "Run this monitor now"))
+            if not m.get("discovered"):
+                top.addWidget(iconbtn("pencil", lambda mm=m: self.ews_monitor_dialog(mm), "gh", "Edit monitor"))
+                top.addWidget(iconbtn("trash", lambda mm=m: self.ews_remove_monitor(mm), "gh", "Remove monitor", color=T["ink3"]))
+            v.addLayout(top)
+            if state in ("crit", "warn", "error"):
+                bar = QFrame()
+                bar.setFixedHeight(4)
+                bar.setStyleSheet(f"background:{c};border-radius:2px;")
+                v.addWidget(bar)
+            lay.addWidget(f)
+        f, v = card()
+        h = lab("Make your own monitor — no app update", None)
+        h.setStyleSheet("font-weight:700;")
+        v.addWidget(h)
+        v.addWidget(lab(f"Storage: click Add monitor and pick any folder or drive; samples are recorded in EWS/Storage.", "muted", True))
+        v.addWidget(lab(f"Scripts: drop any .ps1 into {ews.scripts_dir()} (or click Add .ps1). It prints a number or value=N; "
+                        "# EWS-NAME / EWS-UNIT / EWS-WARN / EWS-CRIT / EWS-DIR header comments set its label and thresholds.", "muted", True))
+        hb = QHBoxLayout()
+        hb.addWidget(btn("Open scripts folder", "folder", "gh", self.ews_open_scripts))
+        hb.addWidget(btn("New script…", "plus", "gh", self.ews_new_script_dialog))
+        hb.addStretch(1)
+        v.addLayout(hb)
+        lay.addWidget(f)
+        if rows:
+            lay.addWidget(lab("Latest check results", "eyebrow"))
+            f, v = card(8)
+            for r in rows:
+                label, c, softk = self.EWS_META.get(r.get("state"), self.EWS_META["unknown"])
+                at = r.get("at", "")
+                try:
+                    at = datetime.fromisoformat(at).strftime("%d %b %H:%M")
+                except ValueError:
+                    pass
+                row_w = row_item("disk" if r.get("kind") == "storage" else "shield", c, T[softk],
+                                 f"{r.get('name', 'Monitor')} — {label}", f"{ews.format_value(r)} · {at}",
+                                 trailing=lab(label, "faint"), cb=lambda: None)
+                v.addWidget(row_w)
+            lay.addWidget(f)
+
     def build_tools(self):
         page = self.pages["tools"]
         lay = page.reset()
@@ -4288,7 +5735,7 @@ def main():
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Zentrek.AVIKnowledgeHub")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Sentryx.AVIKnowledgeHub")
         except Exception:
             pass
     try:   # avoids blurry / oddly stretched widgets on 125 % and 150 % Windows scaling
@@ -4296,7 +5743,7 @@ def main():
     except Exception:
         pass
     app = QApplication(sys.argv)
-    app.setApplicationName("AVI Knowledge Hub")
+    app.setApplicationName("Sentryx - AVI Knowledge Hub")
     app.setWindowIcon(app_icon())
     w = MainWindow()
     w.setWindowIcon(app_icon())

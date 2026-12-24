@@ -131,7 +131,11 @@ class ScriptTimeline:
             if p and not any(os.path.normcase(p) == os.path.normcase(x["path"]) for x in folders):
                 folders.append({"path": p, "recursive": bool(f.get("recursive"))})
         exts = [e if e.startswith(".") else "." + e for e in (str(x).strip().lower() for x in d.get("extensions", [])) if e]
-        r = ET.Element("settings", auto="1" if d.get("auto", True) else "0", minutes=str(max(1, min(120, int(d.get("minutes", 2) or 2)))))
+        try:
+            minutes = max(1, min(120, int(d.get("minutes", 2) or 2)))
+        except (TypeError, ValueError):
+            minutes = 2
+        r = ET.Element("settings", auto="1" if d.get("auto", True) else "0", minutes=str(minutes))
         ET.SubElement(r, "extensions").text = ",".join(exts or DEFAULT_EXTS)
         for f in folders:
             ET.SubElement(r, "folder", path=f["path"], recursive="1" if f["recursive"] else "0")
