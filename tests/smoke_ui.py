@@ -1,5 +1,5 @@
 """Offscreen UI smoke test: builds the main window with sample data, visits every page in both themes, saves screenshots."""
-import csv, os, sys
+import csv, os, shutil, sys, tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -7,17 +7,24 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-db = ROOT / "Database" / "AVI_Database.csv"          # sample records (only created if no real database exists)
-if not db.exists():
-    db.parent.mkdir(exist_ok=True)
-    with open(db, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["id", "title", "category", "machine", "symptoms", "solution"])
-        w.writerows([
-            ["1", "Camera not detected after reboot", "Camera", "AVI-01", "Camera missing from device list", "Reseat USB cable and restart the camera service."],
-            ["2", "Program loading failed", "Software", "AVI-02", "Message: path not found", "Verify the approved program path and re-select the program."],
-            ["3", "Lighting flicker on station 2", "Lighting", "AVI-01", "Brightness inconsistent between shots", "Check strobe controller cable; compare with reference settings."],
-        ])
+# Sample data lives in a throw-away folder: running the smoke test never reads or writes a real Database/.
+WORK = Path(tempfile.mkdtemp(prefix="zentrek_smoke_"))
+DATA = WORK / "Database"
+DATA.mkdir(parents=True)
+db = DATA / "AVI_Database.csv"
+with open(db, "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f)
+    w.writerow(["id", "title", "category", "machine", "symptoms", "solution"])
+    w.writerows([
+        ["1", "Camera not detected after reboot", "Camera", "AVI-01", "Camera missing from device list", "Reseat USB cable and restart the camera service."],
+        ["2", "Program loading failed", "Software", "AVI-02", "Message: path not found", "Verify the approved program path and re-select the program."],
+        ["3", "Lighting flicker on station 2", "Lighting", "AVI-01", "Brightness inconsistent between shots", "Check strobe controller cable; compare with reference settings."],
+    ])
+
+import avi_core
+avi_core.BASE = WORK
+avi_core.DEFAULT = db
+avi_core.TEMPLATE = DATA / "AVI_Database_TEMPLATE.csv"
 
 from PySide6.QtWidgets import QApplication
 import avi_hub_qt as H
@@ -47,7 +54,7 @@ assert w.be._clean_layout({"machines": [{"id": "AVI-01", "status": "Maintenance"
 
 w.resize(1480, 920)
 w.show()
-out = ROOT / "screenshots"
+out = Path(os.environ.get("ZENTREK_SMOKE_SHOTS", ROOT / "screenshots"))
 out.mkdir(exist_ok=True)
 
 
@@ -65,7 +72,7 @@ while t.hour < 18:
     run = profile[t.hour]
     w.ex.telemetry.tick({m: {"display": "Running" if i < run else "Stopped"} for i, m in enumerate(ids)}, now=t)
     t += timedelta(minutes=2)
-tools_dir = ROOT / "Database" / "_sample_tools"
+tools_dir = DATA / "_sample_tools"
 tools_dir.mkdir(exist_ok=True)
 (tools_dir / "Clear_Vision_Cache.ps1").write_text("# Clears the SmartVision image cache\nWrite-Host 'done'\n")
 (tools_dir / "Restart_SmartVision.ps1").write_text("<#\n.SYNOPSIS\nRestarts the SmartVision service\n#>\n")
@@ -82,8 +89,23 @@ try:
 except Exception:
     pass
 w.token = w.be.login("ZENTREK", "Zentrek")          # editor mode so edit controls show up in the screenshots
+w.user = "ZENTREK"
 
-views = ("dashboard", "registry", "wizard", "knowledge", "shift", "telemetry", "tools", "remote")
+# EWS sample data: a storage monitor with recorded samples plus an auto-discovered .ps1 monitor
+tracked = WORK / "Vision_Uploads"
+tracked.mkdir(exist_ok=True)
+(tracked / "frame_0001.bin").write_bytes(b"x" * (2 * 1024 * 1024))
+w.ex.ews.add_monitor({"name": "Upload drive free", "kind": "storage", "path": str(tracked), "measure": "disk_free_pct", "warn": 25, "crit": 10})
+w.ex.ews.add_monitor({"name": "Upload folder size", "kind": "storage", "path": str(tracked), "measure": "folder_gb", "warn": 0.0005, "crit": 0.001})
+for h in range(6):
+    w.ex.ews._log_sample("m-upload-drive-free", 42.0 - h * 1.5, now=datetime.now() - timedelta(hours=6 - h))
+w.ex.ews.create_script("Watch_Queue_Length", "Number of queued inspection jobs")
+import subprocess as _sp
+w.ex.ews._ps1_runner = lambda cmd, **kw: _sp.CompletedProcess(cmd, 0, "value=85 jobs waiting\n", "")
+w.ex.ews.check_all()
+w.ex.ews._ps1_runner = None
+
+views = ("dashboard", "registry", "wizard", "knowledge", "shift", "telemetry", "ews", "tools", "remote")
 for theme in ("dark", "light"):
     w.theme = theme
     w.apply_theme()
@@ -93,6 +115,12 @@ for theme in ("dark", "light"):
         pump()
         w.grab().save(str(out / f"{theme}_{view}.png"))
         print("saved", theme, view)
+    w.dash_view = "overview"
+    w.go("dashboard")
+    pump()
+    w.grab().save(str(out / f"{theme}_dashboard_overview.png"))
+    print("saved", theme, "dashboard_overview")
+    w.dash_view = "board"
     w.flow_state.update(graph=None, dirty=False)
     w.wiz["mode"] = "design"
     w.go("wizard")
@@ -103,3 +131,4 @@ for theme in ("dark", "light"):
     print("saved", theme, "flow_designer")
     w.wiz["mode"] = "run"
 print("UI smoke test OK")
+shutil.rmtree(WORK, ignore_errors=True)
