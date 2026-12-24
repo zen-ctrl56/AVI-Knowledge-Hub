@@ -1,4 +1,6 @@
-# Sentryx · AVI Knowledge Hub
+# Sentryx · AVI Knowledge Hub 7.0.0
+
+**Release candidate:** `v7.0.0` — build and test status is tracked by GitHub Actions.
 
 Native Windows desktop app (Qt / PySide6) — black obsidian glass with neon corner accents, plus a light Pearl variant.
 
@@ -8,7 +10,7 @@ Native Windows desktop app (Qt / PySide6) — black obsidian glass with neon cor
 | Machine Registry | floor planner with SmartVision heartbeats |
 | Troubleshooting | guided wizard · **flow-chart designer** (drag nodes, connect YES / NO) |
 | Knowledge Base | CSV articles + attachments |
-| Shift Calendar | 2026 Flex roster |
+| Shift Calendar | Flex shift calendar and roster view |
 | **Telemetry** | samples machine states every minute, logs a state-change timeline, shows the day's **peak hours** (CSV export) |
 | **Tools Launcher** | point it at folders of `.ps1` scripts and launch them (optional admin / arguments / keep-open) |
 | **Remote Fleet** | categories → machines (IP + user) → one-click Remote Desktop (`mstsc`) |
@@ -43,7 +45,7 @@ A dedicated **EWS** page watches storage and monitoring scripts before a machine
 2. **Actions** tab → **Build Windows EXE** → latest run → download **AVI_Knowledge_Hub_Windows**.
 3. Unzip. Keep `AVI_Knowledge_Hub.exe` next to your `Database` folder.
 
-Permanent download: `git tag v1.0.0 && git push origin v1.0.0` — the zip is attached to the GitHub Release.
+Permanent download: create and push the release tag `v7.0.0` after the release-candidate workflow passes — the ZIP is attached to the GitHub Release.
 The same run uploads **ui-screenshots** (every page, dark + light) so you can preview the UI without installing anything.
 
 ## Data files (all inside `Database/`, all git-ignored except the template)
@@ -73,7 +75,7 @@ python -m unittest discover -s tests -p "test_*.py" -v     # backend rules (hear
 python tests/smoke_ui.py                                    # UI smoke test; writes screenshots/
 ```
 Both commands run against a throw-away `Database/` folder, so they never read or change real data. Set `ZENTREK_SMOKE_SHOTS` to choose where the smoke-test screenshots go (default: `screenshots/`).
-CI (`.github/workflows/windows-build.yml`) runs the compile check, unit tests and smoke test before building the EXE, so a pull request that breaks the backend or a page fails before packaging.
+CI (`.github/workflows/windows-build.yml`) runs the compile check, backend unit tests and UI smoke test before building the EXE. The workflow uses the Sentryx icon consistently for both local and CI builds.
 
 ## Layout
 `avi_hub_qt.py` interface · `avi_core.py` data rules and heartbeat reader · `avi_extras.py` launcher / fleet / telemetry / flow-chart / EWS logic · `avi_users.py` user base + activity log · `avi_scripts.py` script timeline · `scripts/SmartVision-Heartbeat.ps1` heartbeat collector · `scripts/EWS-Example-DiskFree.ps1` example EWS monitor · `assets/` Sentryx icon · `tests/` unit tests and UI smoke test
