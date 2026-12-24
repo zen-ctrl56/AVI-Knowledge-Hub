@@ -1,4 +1,4 @@
-# ZENTREK SmartVision heartbeat collector (read-only, approved deployment only)
+# Sentryx SmartVision heartbeat collector (read-only, approved deployment only)
 # Run locally on each AVI PC under an approved schedule. No admin bypass or process modification.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$MachineId,
