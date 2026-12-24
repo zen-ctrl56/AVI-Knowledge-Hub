@@ -30,8 +30,9 @@ The same run uploads **ui-screenshots** (every page, dark + light) so you can pr
 Remote Fleet stores **no passwords** — Windows asks once and can remember them.
 
 ## Users
-Sign in with your own user name. **Default** (first run): user `ZENTREK` with the existing editor password (`Zentrek` unless you changed it).
-Adding / resetting / disabling / removing users and changing the owner passkey all need the **owner passkey** — default **`1234567890`** — change it in *Users & Activity*.
+Sign in with your own user name. **Default** (first run): a single owner user, `ZENTREK`.
+The editor password and the **owner passkey** both start at well-known defaults — change them in *Users & Activity* right after the first launch.
+Adding / resetting / disabling / removing users and changing the owner passkey all need the current **owner passkey**.
 Everything a signed-in user changes is written to `Database/Activity/YYYY-MM.jsonl`.
 
 ## Run from source
