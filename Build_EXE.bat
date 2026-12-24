@@ -1,67 +1,60 @@
 @echo off
 setlocal
-title AVI Knowledge Hub - EXE Builder
-
-REM Always run from the folder containing this BAT file.
+title Sentryx AVI Knowledge Hub 7.0.0 Builder
 cd /d "%~dp0"
 
 echo ==========================================
-echo       AVI KNOWLEDGE HUB EXE BUILDER
+echo     SENTRYX AVI KNOWLEDGE HUB 7.0.0
+echo              EXE BUILDER
 echo ==========================================
 echo.
 
-REM Prefer the Python launcher, then fall back to python.
 set "PYTHON_CMD="
 where py >nul 2>&1
 if not errorlevel 1 (
     py -3.11 --version >nul 2>&1
     if not errorlevel 1 set "PYTHON_CMD=py -3.11"
 )
-
 if not defined PYTHON_CMD (
     where python >nul 2>&1
     if not errorlevel 1 set "PYTHON_CMD=python"
 )
-
 if not defined PYTHON_CMD (
     echo ERROR: Python 3.11 was not found.
-    echo Install Python 3.11 and make sure it is available in PATH.
     goto :FAILED
 )
 
-echo Using Python:
+echo Using:
 %PYTHON_CMD% --version
 echo.
 
-REM Install dependencies using the same Python interpreter used for the build.
-echo Checking/installing required packages...
-%PYTHON_CMD% -m pip install --upgrade PySide6 pyinstaller
-if errorlevel 1 (
-    echo.
-    echo ERROR: Dependency installation failed.
-    goto :FAILED
-)
-
-REM Verify the application entry point and required assets.
-if not exist "avi_hub_qt.py" (
-    echo.
-    echo ERROR: avi_hub_qt.py was not found.
-    echo Place this BAT file beside avi_hub_qt.py.
-    goto :FAILED
-)
-
-if not exist "assets\sentryx.ico" (
-    echo.
-    echo ERROR: assets\sentryx.ico was not found.
-    echo Expected path: assets\sentryx.ico
-    goto :FAILED
-)
-
 if not exist "assets\" (
-    echo.
-    echo ERROR: The assets folder was not found.
+    echo ERROR: assets folder was not found.
     goto :FAILED
 )
+if not exist "assets\sentryx.ico" (
+    echo ERROR: assets\sentryx.ico was not found.
+    goto :FAILED
+)
+if not exist "avi_hub_qt.py" (
+    echo ERROR: avi_hub_qt.py was not found.
+    goto :FAILED
+)
+if not exist "requirements.txt" (
+    echo ERROR: requirements.txt was not found.
+    goto :FAILED
+)
+
+echo Installing application dependencies...
+%PYTHON_CMD% -m pip install -r requirements.txt
+if errorlevel 1 goto :FAILED
+%PYTHON_CMD% -m pip install --upgrade pyinstaller
+if errorlevel 1 goto :FAILED
+
+echo.
+echo Checking Python source...
+%PYTHON_CMD% -m py_compile avi_core.py avi_extras.py avi_users.py avi_scripts.py avi_hub_qt.py
+if errorlevel 1 goto :FAILED
 
 echo.
 echo Building AVI_Knowledge_Hub.exe...
@@ -70,35 +63,28 @@ echo Building AVI_Knowledge_Hub.exe...
     --icon "assets\sentryx.ico" ^
     --add-data "assets;assets" ^
     "avi_hub_qt.py"
-
-if errorlevel 1 (
-    echo.
-    echo ERROR: PyInstaller build failed. See the messages above.
-    goto :FAILED
-)
+if errorlevel 1 goto :FAILED
 
 if not exist "dist\AVI_Knowledge_Hub.exe" (
-    echo.
-    echo ERROR: PyInstaller finished but the expected EXE was not created.
+    echo ERROR: Expected EXE was not created.
     goto :FAILED
 )
 
 echo.
 echo ==========================================
-echo BUILD SUCCESSFUL
+echo BUILD SUCCESSFUL - VERSION 7.0.0
 echo ==========================================
 echo EXE: "%~dp0dist\AVI_Knowledge_Hub.exe"
-echo.
-echo Copy AVI_Knowledge_Hub.exe next to your Database folder.
-echo Your existing Database folder is not modified by this build.
+echo Copy the EXE next to your existing Database folder.
+echo This build does not modify your production database.
 echo.
 pause
 exit /b 0
 
 :FAILED
 echo.
-echo BUILD FAILED. No success message was issued.
-echo Check the error messages above, then try again.
+echo BUILD FAILED. Review the error messages above.
+echo No success message was issued.
 echo.
 pause
 exit /b 1
