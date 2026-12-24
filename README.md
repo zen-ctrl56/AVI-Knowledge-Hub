@@ -42,4 +42,24 @@ python avi_hub_qt.py
 ```
 
 ## Layout
-`avi_hub_qt.py` interface · `avi_core.py` original data rules (unchanged) · `avi_extras.py` launcher / fleet / telemetry / flow-chart logic · `avi_users.py` user base + activity log · `avi_scripts.py` script timeline · `assets/` Z icon
+`avi_hub_qt.py` interface · `avi_core.py` data rules and heartbeat reader · `avi_extras.py` launcher / fleet / telemetry / flow-chart logic · `avi_users.py` user base + activity log · `avi_scripts.py` script timeline · `scripts/SmartVision-Heartbeat.ps1` heartbeat collector · `assets/` Z icon
+
+### Heartbeat status contract
+
+`scripts/SmartVision-Heartbeat.ps1` writes `Database/Heartbeats/<MACHINE_ID>.json`; the desktop app reads it and shows **Unknown** when the heartbeat is missing, stale or invalid:
+
+```json
+{
+  "machine_id": "AVI-01",
+  "timestamp_utc": "2026-12-23T00:00:00Z",
+  "smartvision_running": true,
+  "attention_detected": true,
+  "attention_reason": "Login Name:",
+  "process_name": "SmartVision"
+}
+```
+
+- `smartvision_running` (required, bool) → **Running** / **Stopped**.
+- `attention_detected` (bool, or string `true`/`1`/`yes`/`attention`) → **Attention** automatically; `smartvision_attention` and `attention` are accepted as aliases.
+- Manual floor-plan overrides are limited to **Maintenance**; legacy saved manual `Attention` values are ignored when loading and dropped when saving.
+- SmartVision attention detection is published in heartbeat telemetry, so Attention only appears when the heartbeat reports it.

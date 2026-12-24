@@ -162,8 +162,9 @@ class Backend:
             if not mid or mid in seen or Path(mid).name != mid:
                 raise ApiError(f"Invalid or duplicate machine ID: {mid!r}")
             seen.add(mid)
+            manual_status = "Maintenance" if str(m.get("status", "")).strip() == "Maintenance" else ""
             cm.append({"id": mid, "name": str(m.get("name", mid))[:60] or mid,
-                       "status": str(m.get("status", "") or "")[:20], "symbol": str(m.get("symbol", "▣"))[:4] or "▣",
+                       "status": manual_status, "symbol": str(m.get("symbol", "▣"))[:4] or "▣",
                        "x": max(0.0, min(1.0, float(m.get("x", 0.5)))), "y": max(0.0, min(1.0, float(m.get("y", 0.5))))})
         cn = [{"title": str(n.get("title", ""))[:200], "body": str(n.get("body", ""))[:4000]} for n in notes if str(n.get("title", "")).strip()]
         cs = [{"id": str(s.get("id") or uuid.uuid4().hex[:12]), "type": s.get("type") if s.get("type") in ("zone", "label", "wall") else "label",
